@@ -27,34 +27,6 @@ function launchError(message) {
   document.body.hidden = false;
 }
 
-function decodeReply(value) {
-  return typeof value === 'string' ? JSON.parse(value) : value;
-}
-
-function mobileTheme(config) {
-  const theme = config?.theme ?? config?.nightMode;
-  if (theme === true || theme === 'dark') return 'dark';
-  if (theme === false || theme === 'light') return 'light';
-}
-
-async function readHostInfo(method) {
-  let timer;
-  try {
-    const timeout = new Promise(resolve => {timer = setTimeout(resolve, 1600);});
-    const result = await Promise.race([window.flutter_inappwebview.callHandler(method), timeout]);
-    const reply = decodeReply(result);
-    if (!reply || reply.success === false || reply.error || (reply.code != null && Number(reply.code) !== 0)) return;
-    const info = decodeReply(reply.result ?? reply.data ?? reply);
-    if (mobileTheme(info) || info?.appApi || info?.appVersion || info?.systemVersion || info?.language) {
-      return info;
-    }
-  } catch {
-    return;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 function bridgeReady() {
   const available = () => typeof window.flutter_inappwebview?.callHandler === 'function';
   if (available() && window.flutter_inappwebview._platformReady) return true;
@@ -72,21 +44,11 @@ function bridgeReady() {
   });
 }
 
-async function mobileHost() {
-  if (!await bridgeReady()) return;
-  const config = await readHostInfo('getPlatformConfig') || await readHostInfo('getAppMessage');
-  if (config) return {theme:mobileTheme(config)};
-  return null;
-}
-
 async function launchMobile(start) {
   document.documentElement.dataset.launch = '正在连接飞牛…';
-  const host = await mobileHost();
-  if (!host) {
+  if (!await bridgeReady()) {
     delete document.documentElement.dataset.launch;
-    launchError(host === null ? '飞牛 App 未返回有效的应用信息。请关闭应用后重新打开。'
-      : '未检测到飞牛 App 的应用接口。请从飞牛 App 的应用列表重新打开。');
-    return;
+    return launchError('未检测到飞牛 App 的应用接口。请从飞牛 App 的应用列表重新打开。');
   }
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 9000);
@@ -105,7 +67,7 @@ async function launchMobile(start) {
     if (!result?.session) return launchError('飞牛会话响应异常，请重新登录后打开应用。');
     start.name = 'lan31-session';
     start.content = result.session;
-    window.lan31Host = host;
+    window.lan31Host = {};
     document.documentElement.dataset.mobile = '';
     openPanel();
   } catch {

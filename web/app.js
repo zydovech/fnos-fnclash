@@ -767,22 +767,40 @@ function selectPage(page) {
   navigate(page);
 }
 
-async function syncMobileTheme() {
+function decodeReply(value) {
+  return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+async function readMobileTheme(method) {
+  let timer;
   try {
-    if (!host.sdk) {
-      const { TrimApp } = await import('./trim.js');
-      host.sdk = new TrimApp({appName:'lan31'});
-    }
-    const theme = mobileTheme(await host.sdk.getPlatformConfig());
-    if (theme) {
-      host.theme = theme;
-      systemTheme();
-    }
-  } catch {}
+    const timeout = new Promise(resolve => {timer = setTimeout(resolve, 1600);});
+    const result = await Promise.race([window.flutter_inappwebview.callHandler(method), timeout]);
+    const reply = decodeReply(result);
+    if (!reply || reply.success === false || reply.error || (reply.code != null && Number(reply.code) !== 0)) return;
+    const info = decodeReply(reply.result ?? reply.data ?? reply);
+    const theme = info?.theme ?? info?.nightMode;
+    if (theme === true || theme === 'dark') return 'dark';
+    if (theme === false || theme === 'light') return 'light';
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function syncMobileTheme() {
+  host.theme = await readMobileTheme('getPlatformConfig') ?? await readMobileTheme('getAppMessage');
+  systemTheme();
 }
 
 if (host) {
   syncMobileTheme();
+  import('./trim.js').then(async ({TrimApp}) => {
+    const sdk = new TrimApp({appName:'lan31'});
+    await sdk.ready();
+    host.sdk = sdk;
+  }).catch(() => {});
   history.replaceState({page:'home'}, '');
   window.addEventListener('popstate', event => {
     if (dialog.open) {

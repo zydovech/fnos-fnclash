@@ -26,7 +26,7 @@ async function open(t, bridge) {
   const page = await browser.newPage({
     offline:true, isMobile:true, hasTouch:true, viewport:{width:320, height:568},
     colorScheme:'light', reducedMotion:'reduce', serviceWorkers:'block',
-    userAgent:'Mozilla/5.0 (Linux; Android) FNAppType/Android FNAppVer/1.36.0',
+    userAgent:bridge === 'browser' ? 'Mozilla/5.0 (Android) Mobile' : 'Mozilla/5.0 (Linux; Android) FNAppType/Android FNAppVer/1.36.0',
   });
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
@@ -62,10 +62,18 @@ async function open(t, bridge) {
   });
   await page.addInitScript(mode => {
     if (mode === 'absent') return;
+    if (mode === 'no-handler') {
+      window.flutter_inappwebview = { _platformReady:true };
+      return;
+    }
     window.flutter_inappwebview = {
       _platformReady:mode !== 'early',
       async callHandler(method) {
-        if (mode === 'broken') return null;
+        if (mode === 'empty' || mode === 'expired') return null;
+        if (mode === 'unsupported') throw new Error('Unsupported metadata method');
+        if (mode === 'malformed') return 'invalid';
+        if (mode === 'unknown') return {result:{unknownField:1}};
+        if (mode === 'hanging') return new Promise(() => {});
         if (mode === 'object') return {code:0, result:{theme:'dark', language:'zh-CN'}};
         if (mode === 'denied') return JSON.stringify({code:1, result:JSON.stringify({theme:'dark'})});
         if (mode === 'old') return JSON.stringify({result:JSON.stringify({nightMode:true,language:'zh-CN'})});
@@ -80,21 +88,35 @@ async function open(t, bridge) {
       },
     };
   }, bridge);
-  if (bridge === 'absent') await page.clock.install();
+  if (['absent','no-handler','hanging'].includes(bridge)) await page.clock.install();
   await page.goto(base);
   return {page, calls, submissions};
 }
 
 for (const [condition,reason] of Object.entries({
-  absent:/未检测到飞牛/, broken:/未返回有效/, denied:/未返回有效/, expired:/管理员登录/,
+  absent:/未检测到飞牛/, 'no-handler':/未检测到飞牛/, browser:/请登录飞牛/, expired:/管理员登录/,
   network:/无法连接飞牛网关/, 'invalid-session':/会话响应异常/,
 })) {
   test('management stays unavailable when mobile access is ' + condition, async t => {
     const {page, calls} = await open(t, condition);
-    if (condition === 'absent') await page.clock.fastForward(10000);
+    if (['absent','no-handler'].includes(condition)) await page.clock.fastForward(10000);
     await page.getByText(reason).waitFor();
     assert.deepEqual(calls, condition === 'expired' ? ['mobile-session'] : []);
     assert.equal(await page.getByRole('button').count(), 0);
+  });
+}
+
+for (const mode of ['empty','malformed','unsupported','unknown','denied','hanging']) {
+  test('an authenticated Android session opens when host metadata is ' + mode, async t => {
+    const {page, calls, submissions} = await open(t, mode);
+    await page.getByText('Sample node',{exact:true}).first().waitFor();
+    assert.deepEqual(calls.slice(0,2), ['mobile-session','api/state']);
+    assert.equal(calls.filter(name => name === 'mobile-session').length, 1);
+    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'light');
+    await page.locator('nav [data-page=tools]').tap();
+    await page.locator('#tools').waitFor();
+    assert.deepEqual(submissions, []);
+    assert(!calls.includes('api/delay'));
   });
 }
 
