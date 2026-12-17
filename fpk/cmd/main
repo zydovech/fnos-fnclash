@@ -1,0 +1,54 @@
+#!/bin/bash
+set -eu
+umask 077
+
+binary="${TRIM_APPDEST:?}/lan31"
+socket="$TRIM_APPDEST/app.sock"
+pidfile="${TRIM_PKGVAR:?}/lan31.pid"
+log="$TRIM_PKGVAR/lan31.log"
+panel=/vol2/lan31-control
+
+running() {
+    [[ -r "$pidfile" ]] && read -r pid <"$pidfile" &&
+        [[ "$pid" =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef "$binary" ]] &&
+        kill -0 "$pid" 2>/dev/null
+}
+
+start() {
+    if running; then
+        [[ -S "$socket" ]]
+        return
+    fi
+    if [[ -S "$socket" ]]; then rm -f -- "$socket"; fi
+    "$binary" -listen "$socket" -dir "$panel" </dev/null >>"$log" 2>&1 &
+    pid=$!
+    printf '%s\n' "$pid" >"$pidfile"
+    for ((i=0; i<50; i++)); do
+        sleep 0.1
+        if ! running; then break; fi
+        if [[ -S "$socket" ]]; then return 0; fi
+    done
+    stop
+    printf '旁路由管理页面启动失败，请检查应用日志 %s。\n' "$log" >"${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+}
+
+stop() {
+    if running; then
+        kill -TERM "$pid"
+        for ((i=0; i<100; i++)); do
+            if ! running; then break; fi
+            sleep 0.1
+        done
+        if running; then return 1; fi
+    fi
+    rm -f -- "$pidfile"
+    if [[ -S "$socket" ]]; then rm -f -- "$socket"; fi
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    status) running && [[ -S "$socket" ]] || exit 3 ;;
+    *) exit 1 ;;
+esac

@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed web/index.html web/app.js web/style.css
+var ui embed.FS
+
+const prefix = "/app/lan31"
+
+type panel struct {
+	dir  string
+	core *core
+	mu   sync.RWMutex
+}
+
+func main() {
+	path := flag.String("listen", "", "fnOS gateway socket")
+	dir := flag.String("dir", "", "Mihomo control directory")
+	flag.Parse()
+	if !filepath.IsAbs(*dir) || !filepath.IsAbs(*path) {
+		log.Fatal("absolute paths required")
+	}
+	listener, err := net.Listen("unix", *path)
+	if err != nil {
+		log.Fatal("cannot listen on gateway socket")
+	}
+	defer listener.Close()
+	if err := os.Chmod(*path, 0666); err != nil {
+		log.Fatal("cannot set gateway permissions")
+	}
+	app := &panel{dir: *dir, core: newCore(*dir)}
+	server := http.Server{Handler: app, ConnContext: gatewayPeer, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 100 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 32768}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	go func() { <-ctx.Done(); listener.Close() }()
+	if err := server.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) {
+		log.Fatal("gateway service failed")
+	}
+	end, done := context.WithTimeout(context.Background(), 8*time.Second)
+	defer done()
+	server.Shutdown(end)
+}
+
+type trusted struct{}
+
+func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; object-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("Cache-Control", "private, no-store")
+	h := r.Header
+	uid, err := strconv.ParseUint(h.Get("X-Trim-Userid"), 10, 32)
+	if r.Context().Value(trusted{}) != true || err != nil || uid == 0 || len(h.Values("X-Trim-Userid")) != 1 || len(h.Values("X-Trim-Isadmin")) != 1 || h.Get("X-Trim-Isadmin") != "true" {
+		http.Error(w, "仅允许通过飞牛管理员会话访问", 403)
+		return
+	}
+	path := strings.TrimPrefix(r.URL.Path, prefix)
+	switch path {
+	case "", "/", "/index.html", "/style.css", "/app.js":
+		if r.Method != "GET" && r.Method != "HEAD" {
+			w.WriteHeader(405)
+			return
+		}
+		if path == "" || path == "/" {
+			path = "/index.html"
+		}
+		data, _ := ui.ReadFile("web" + path)
+		typ := map[string]string{".css": "text/css", ".html": "text/html", ".js": "text/javascript"}[filepath.Ext(path)]
+		w.Header().Set("Content-Type", typ+"; charset=utf-8")
+		if r.Method == "GET" {
+			w.Write(data)
+		}
+		return
+	}
+	if !strings.HasPrefix(path, "/api/") {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	respond := func(code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
+	fail := func(code int, msg string) { respond(code, map[string]string{"error": msg}) }
+	if h.Get("X-Lan31") != "1" || h.Get("Sec-Fetch-Site") == "cross-site" {
+		fail(403, "请从飞牛应用内访问")
+		return
+	}
+	if r.Method == "GET" {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		var data any
+		switch path {
+		case "/api/state":
+			cfg, e := loadConfig(a.dir)
+			if e != nil {
+				fail(503, configStatus(e))
+				return
+			}
+			s, e := a.core.state()
+			if e == nil {
+				cfg.describe(s)
+			}
+			data, err = s, e
+		case "/api/connections":
+			data, err = a.core.connections()
+		case "/api/rules":
+			data, err = a.core.rules()
+		default:
+			fail(404, "接口不存在")
+			return
+		}
+		if err != nil {
+			fail(503, "暂时无法连接 Mihomo，请检查旁路由容器和本地管理接口。")
+			return
+		}
+		respond(200, data)
+		return
+	}
+	if r.Method != "POST" {
+		fail(405, "不支持此请求方式")
+		return
+	}
+	typ, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
+	origin, e := url.Parse(h.Get("Origin"))
+	if typ != "application/json" || e != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" || origin.User != nil || origin.Path != "" || !sameSite(r, origin) {
+		fail(403, "请从飞牛应用内提交操作")
+		return
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
+	dec.DisallowUnknownFields()
+	parse := func(v any) bool { return dec.Decode(v) == nil && dec.Decode(new(json.RawMessage)) == io.EOF }
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch path {
+	case "/api/select":
+		var input struct{ Region, Node string }
+		if !parse(&input) {
+			fail(400, "请选择节点")
+			return
+		}
+		if a.core.selectNode(input.Region, input.Node) != nil {
+			fail(409, "节点不可用，请刷新后重新选择。")
+			return
+		}
+	case "/api/refresh":
+		if !parse(&struct{}{}) {
+			fail(400, "参数无效")
+			return
+		}
+		if a.core.refresh() != nil {
+			fail(502, "订阅刷新失败，请检查订阅状态和网络。")
+			return
+		}
+	case "/api/subscription", "/api/overrides":
+		cfg, err := loadConfig(a.dir)
+		if err != nil {
+			fail(503, configStatus(err))
+			return
+		}
+		reload := true
+		if path == "/api/subscription" {
+			var input subscription
+			if !parse(&input) {
+				fail(400, "订阅参数无效")
+				return
+			}
+			if input.Action == "save" && origin.Scheme != "https" {
+				fail(403, "请通过 HTTPS 保存订阅链接。")
+				return
+			}
+			reload, err = cfg.subscription(input)
+		} else {
+			var input struct{ Rules []override }
+			if !parse(&input) || input.Rules == nil {
+				fail(400, "规则参数无效")
+				return
+			}
+			err = cfg.updateRules(input.Rules)
+		}
+		if err != nil {
+			fail(400, err.Error())
+			return
+		}
+		if err = a.commit(cfg, reload); err != nil {
+			fail(502, err.Error())
+			return
+		}
+	default:
+		fail(404, "接口不存在")
+		return
+	}
+	respond(200, map[string]bool{"ok": true})
+}
+func sameSite(r *http.Request, origin *url.URL) bool {
+	if strings.EqualFold(origin.Host, r.Host) {
+		return true
+	}
+	if fw := r.Header.Get("X-Forwarded-Host"); fw != "" && strings.EqualFold(origin.Host, fw) {
+		return true
+	}
+	return false
+}
+func configStatus(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Sprintf("等待接入旁路由。应用用户 %d，用户组 %d。", os.Getuid(), os.Getgid())
+	case errors.Is(err, os.ErrPermission):
+		return fmt.Sprintf("请检查旁路由专用目录权限。应用用户 %d，用户组 %d。", os.Getuid(), os.Getgid())
+	default:
+		return "现有配置格式不兼容，已暂停管理操作。"
+	}
+}
+func publicHost(name string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, addr := range addrs {
+		ip := addr.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("198.18.0.0/15").Contains(ip) {
+			return false
+		}
+	}
+	return true
+}

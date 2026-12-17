@@ -1,0 +1,13 @@
+appname=lan31
+version=1.0.0
+display_name=旁路由
+desc=查看家庭网络流量、连接和分流规则，手动切换新加坡与美国节点，管理订阅。沿用现有 Mihomo 旁路由，仅供管理员使用。
+platform=x86
+source=thirdparty
+maintainer=LAN31
+distributor=LAN31
+desktop_uidir=ui
+desktop_applaunchname=lan31.main
+os_min_version=1.1.3100
+ctl_stop=true
+checkport=false
