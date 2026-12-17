@@ -245,8 +245,8 @@
     <h2 id="caption" tabindex="-1"></h2>
     <div id="subscription-form" hidden>
       <label>配置名称<input type="text" id="profile-name" placeholder="可选" autocomplete="off" spellcheck="false" maxlength="80"></label>
-      <label>订阅链接<input type="password" id="url" autocomplete="new-password" inputmode="url" spellcheck="false" autocapitalize="none" placeholder="https://"></label>
-      <p class="hint">请填写可信的公网 HTTPS 链接。链接会在浏览器加密后提交，建议优先通过 HTTPS 登录飞牛。</p>
+      <label>订阅链接<input type="password" id="url" autocomplete="new-password" inputmode="url" spellcheck="false" autocapitalize="none" placeholder="http:// 或 https://" aria-describedby="link-hint"></label>
+      <p class="hint" id="link-hint" aria-live="polite">支持公网域名的 HTTP 和 HTTPS 链接，建议优先使用 HTTPS。</p>
     </div>
     <div id="rule-form" hidden>
       <label>域名<input type="text" id="domain" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="example.org" maxlength="253"></label>

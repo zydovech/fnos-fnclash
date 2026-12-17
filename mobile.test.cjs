@@ -10,6 +10,7 @@ const base = 'https://nas.invalid/app/lan31/';
 const read = name => readFileSync(join(__dirname, 'web', name), 'utf8');
 const html = read('index.html').replace('lan31-session', 'lan31-start').replace('{{session}}', 'bootstrap');
 const state = {
+  publicKey:Buffer.alloc(32, 9).toString('base64'),
   mode:'rule', selected:'Sample node', nodes:[{name:'Sample node', type:'Test'}],
   profiles:[{id:'one', name:'Example'}], active:'one', overrides:[],
   download:0, upload:0, connections:0, memory:100, appMemory:20,
@@ -30,6 +31,7 @@ async function open(t, bridge) {
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const calls = [];
+  const submissions = [];
   await page.route('**/*', route => {
     const request = route.request();
     if (!request.url().startsWith(base)) return route.abort();
@@ -44,6 +46,10 @@ async function open(t, bridge) {
     }
     if (name.startsWith('api/')) {
       calls.push(name);
+      if (name === 'api/subscription' && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
+        submissions.push(request.postDataJSON());
+        return route.fulfill({json:{ok:true}});
+      }
       if (request.method() !== 'GET' || request.headers()['x-lan31-csrf'] !== 'window-token') {
         return route.fulfill({status:403});
       }
@@ -65,7 +71,7 @@ async function open(t, bridge) {
   }, bridge);
   if (bridge === 'absent') await page.clock.install();
   await page.goto(base);
-  return {page, calls};
+  return {page, calls, submissions};
 }
 
 for (const condition of ['absent','broken','expired']) {
@@ -107,4 +113,29 @@ test('mobile navigation follows the host theme and back closes a sheet before le
   assert.equal(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   assert.equal(calls[0],'mobile-session');
   assert(!calls.includes('api/delay'));
+});
+
+test('HTTP subscriptions show a warning and both transports submit only encrypted links', async t => {
+  const {page, submissions} = await open(t, 'working');
+  await page.locator('nav [data-page=profiles]').tap();
+  await page.getByRole('button',{name:'添加配置'}).tap();
+  const field = page.getByLabel('订阅链接');
+  const sheet = page.getByRole('dialog');
+  await field.fill('http://feeds.example:8080/sub?key=private-token');
+  const warning = sheet.getByText(/明文/);
+  assert(await warning.isVisible(), 'Warn before submitting an HTTP subscription');
+  await sheet.getByRole('button',{name:'添加',exact:true}).tap();
+  await sheet.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'编辑',exact:true}).tap();
+  await field.fill('http://feeds.example/s');
+  assert(await warning.isVisible());
+  await field.fill('https://feeds.example/sub?key=private-token');
+  assert(!await warning.isVisible());
+  await sheet.getByRole('button',{name:'保存',exact:true}).tap();
+  await sheet.waitFor({state:'hidden'});
+  assert.deepEqual(submissions.map(s => s.action), ['add','edit']);
+  for (const payload of submissions) {
+    assert(payload.sealed && !payload.url);
+    assert.doesNotMatch(JSON.stringify(payload), /feeds\.example|private-token/);
+  }
 });

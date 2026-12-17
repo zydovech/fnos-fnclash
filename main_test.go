@@ -204,13 +204,65 @@ func TestFreeProfiles(t *testing.T) {
 	}
 }
 
+func TestHTTPSubscriptionRoundTrip(t *testing.T) {
+	app := testPanel(t)
+	cfg, err := loadConfig(app.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := func(host string) bool { return host == "feeds.example" }
+	original := cfg.Control.Active
+	raw := "http://feeds.example:8080/sub?token=private-key&key=a%2Bb%3D"
+	reload, err := cfg.subscription(subscription{Action: "add", Sealed: encryptTestSource(t, raw)}, "", allowed)
+	if err != nil || reload || cfg.Control.Active != original {
+		t.Fatalf("Adding HTTP must keep the active profile, reload=%t error=%v", reload, err)
+	}
+	if err := app.commit(cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = loadConfig(app.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cfg.Control.Profiles[len(cfg.Control.Profiles)-1].ID
+	reload, err = cfg.subscription(subscription{Action: "activate", ID: id}, "Sample node", allowed)
+	if err != nil || !reload || cfg.Providers["subscription"].URL != raw {
+		t.Fatal("Activating a saved HTTP profile lost its scheme, port or query")
+	}
+	view := map[string]any{}
+	cfg.describe(view)
+	display, err := json.Marshal(view)
+	if err != nil || bytes.Contains(display, []byte("private-key")) || bytes.Contains(display, []byte("http://")) {
+		t.Fatal("Profile display exposed the HTTP subscription URL")
+	}
+	type summary struct{ ID, Host, Transport string }
+	var response struct{ Profiles []summary }
+	if err = json.Unmarshal(display, &response); err != nil || !slices.ContainsFunc(response.Profiles, func(p summary) bool {
+		return p.ID == id && p.Host == "feeds.example" && p.Transport == "http"
+	}) {
+		t.Fatal("The saved HTTP profile cannot be identified for the activation warning")
+	}
+	for _, url := range []string{"https://feeds.example/sub", "http://feeds.example/other?token=second"} {
+		reload, err := cfg.subscription(subscription{Action: "edit", ID: id, Sealed: encryptTestSource(t, url)}, "", allowed)
+		if err != nil || !reload || cfg.Providers["subscription"].URL != url {
+			t.Fatal("Editing a subscription failed to preserve its new URL")
+		}
+	}
+}
+
 func TestBlockInvalidSource(t *testing.T) {
 	app := testPanel(t)
 	cfg, err := loadConfig(app.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{"https://127.0.0.1/private", "https://private.test/path", "file:///etc/passwd", "http://no-tls.example/feed", "https://user:secret@feeds.example/files"} {
+	for _, raw := range []string{
+		"https://127.0.0.1/private", "https://private.test/path", "file:///etc/passwd",
+		"http://private.test/feed", "http://127.0.0.1/feed", "http://[::1]/feed", "http://192.168.1.1/sub",
+		"https://user:secret@feeds.example/files", "http://user:secret@feeds.example/files",
+		"http://feeds.example/feed#fragment", "ftp://feeds.example/feed", "http://feeds.example:65536/sub",
+		"http://feeds.example:0/sub", "http://feeds.example:/sub", "http://feeds.example/bad path",
+	} {
 		if _, e := cfg.subscription(subscription{Action: "add", Sealed: encryptTestSource(t, raw)}, "", func(host string) bool { return host == "feeds.example" }); e == nil {
 			t.Fatal("Unsafe URL accepted")
 		}

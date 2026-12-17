@@ -339,7 +339,8 @@ function renderSlots() {
     const name = element('h2','',nameOf(profile));
     label.append(name);
     if (active) name.append(element('span', 'badge', '使用中'));
-    if (profile.host && profile.host !== nameOf(profile)) label.append(element('small', '', profile.host));
+    if (profile.transport === 'http') label.append(element('small', 'http-source', 'HTTP · ' + profile.host));
+    else if (profile.host && profile.host !== nameOf(profile)) label.append(element('small', '', profile.host));
     identity.append(icon('document'),label);
     card.append(identity);
     const selected = active ? state.selected : profile.selected;
@@ -473,6 +474,9 @@ function formError(message) {
 }
 
 
+const sourceHint = el('link-hint').textContent;
+const httpWarning = '飞牛将通过 HTTP 明文下载订阅，链接和节点信息可能被截获或篡改。请只使用可信来源。';
+
 function changeProfile(action, profile) {
   const active = profile?.id === state.active;
   const title = nameOf(profile);
@@ -485,9 +489,10 @@ function changeProfile(action, profile) {
   const [caption, label, hint, success] = messages[action];
   const editing = action === 'add' || action === 'edit';
   const original = state.active;
-  openForm(caption, label, hint, editing ? 'subscription' : '', () => {
+  const activatingHTTP = action === 'activate' && profile?.transport === 'http';
+  openForm(caption, label, activatingHTTP ? httpWarning + hint : hint, editing ? 'subscription' : '', () => {
     const now = state.profiles.find(p => p.id === profile?.id);
-    if (profile && (original !== state.active || !now || now.host !== profile.host || now.name !== profile.name)) {
+    if (profile && (original !== state.active || !now || now.host !== profile.host || now.name !== profile.name || now.transport !== profile.transport)) {
       return formError('配置已发生变化，请关闭后重新确认。');
     }
     const payload = { action };
@@ -497,7 +502,7 @@ function changeProfile(action, profile) {
       if (payload.name.includes('://')) return formError('请将订阅地址填写在链接栏。');
       const link = el('url').value.trim();
       if (link || action === 'add') {
-        if (!/^https:\/\/[^\s]+$/i.test(link)) return formError('请填写完整的 HTTPS 订阅链接。');
+        if (!/^https?:\/\/[^\s]+$/i.test(link)) return formError('请填写完整的 HTTP 或 HTTPS 订阅链接。');
         try {
           payload.sealed = window.sealURL(link, state.publicKey);
         } catch {
@@ -510,7 +515,16 @@ function changeProfile(action, profile) {
   });
   if (editing) {
     el('profile-name').value = profile?.name || '';
-    el('url').placeholder = profile ? '留空保留原链接' : 'https://';
+    const field = el('url');
+    field.placeholder = profile ? '留空保留原链接' : 'http:// 或 https://';
+    field.oninput = () => {
+      const value = field.value.trim();
+      const http = value ? /^http:\/\//i.test(value) : profile?.transport === 'http';
+      const note = el('link-hint');
+      note.textContent = http ? httpWarning : sourceHint;
+      note.classList.toggle('http-source', http);
+    };
+    field.oninput();
     if (!host) el('profile-name').focus();
   }
 }

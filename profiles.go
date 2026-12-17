@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -95,7 +96,11 @@ func (cfg *config) describe(s map[string]any) {
 		if p.ID == cfg.Control.Active {
 			selected, _ = s["selected"].(string)
 		}
-		list = append(list, map[string]string{"id": p.ID, "name": p.Name, "host": hostName(p.URL), "selected": selected})
+		item := map[string]string{"id": p.ID, "name": p.Name, "host": hostName(p.URL), "selected": selected}
+		if scheme, _, ok := strings.Cut(p.URL, ":"); ok && strings.EqualFold(scheme, "http") {
+			item["transport"] = "http"
+		}
+		list = append(list, item)
 	}
 	s["profiles"] = list
 	s["active"] = cfg.Control.Active
@@ -145,8 +150,18 @@ func (cfg *config) migrate(selected string) error {
 
 func validateSource(raw string, allowed func(string) bool) error {
 	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 4096 || u.Scheme != "https" || u.User != nil || u.Fragment != "" || !domainOK(strings.ToLower(u.Hostname())) || !allowed(u.Hostname()) {
-		return errors.New("请填写可解析的公网 HTTPS 订阅地址。")
+	if err != nil || len(raw) > 4096 || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || u.Fragment != "" || strings.IndexFunc(raw, unicode.IsSpace) >= 0 ||
+		!domainOK(strings.ToLower(u.Hostname())) {
+		return errors.New("请填写使用公网域名的完整 HTTP 或 HTTPS 订阅链接，不含用户名、密码或片段。")
+	}
+	if strings.Contains(u.Host, ":") {
+		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return errors.New("订阅链接的端口应在 1 到 65535 之间。")
+		}
+	}
+	if !allowed(u.Hostname()) {
+		return errors.New("订阅域名无法解析到公网地址，请检查域名和飞牛的 DNS 设置。")
 	}
 	return nil
 }
