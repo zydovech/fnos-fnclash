@@ -81,7 +81,6 @@ function notice(message) {
 }
 
 
-let peakMemory = 0;
 let outbound = 'all';
 const delays = new Map();
 
@@ -250,14 +249,15 @@ function home(changed) {
   el('total-download').textContent = '累计 ' + amount(state.download);
   el('total-upload').textContent = '累计 ' + amount(state.upload);
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
+  const appMemory = state.appMemory || 0;
+  el('app-memory').textContent = appMemory > 0 ? amount(appMemory) : '–';
   if (state.memory > 0) {
-    measured('memory', state.memory);
+    measured('memory', state.memory + appMemory);
     el('core-memory').textContent = amount(state.memory);
-    el('peak-memory').textContent = amount(peakMemory);
-    el('memory-bar').max = peakMemory;
-    el('memory-bar').value = state.memory;
+    el('memory-bar').max = state.memory + appMemory;
+    el('memory-bar').value = appMemory;
   } else {
-    el('memory').textContent = '未上报';
+    el('memory').textContent = performance.now() < 6000 ? '采样中' : '未上报';
     el('core-memory').textContent = '–';
     el('memory-bar').value = 0;
   }
@@ -558,7 +558,6 @@ function tunLabel() {
 function renderPage(before) {
   const changed = (...keys) => !before || keys.some(k => JSON.stringify(state[k]) !== JSON.stringify(before[k]));
   el('migration').hidden = !state.needsMigration;
-  peakMemory = Math.max(peakMemory, state.memory || 0);
   if (before && changed('active','updated')) delays.clear();
   if (section === 'home') home(changed);
   if (section === 'nodes' && changed('nodes','selected','active','profiles','mode','updated')) renderGroups();

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func testCoreSocket(t *testing.T, handler http.HandlerFunc) *core {
@@ -365,5 +366,55 @@ func TestCoreMode(t *testing.T) {
 				t.Fatalf("Unexpected mode result %v and writes %v", err, writes)
 			}
 		})
+	}
+}
+
+func TestDashboardReadsFirstNonzeroMemorySampleWithoutBlocking(t *testing.T) {
+	ready := make(chan struct{})
+	released := make(chan struct{})
+	stop := make(chan struct{})
+	data := map[string]string{
+		"/version":                        `{}`,
+		"/configs":                        `{}`,
+		"/connections":                    `{"memory":0}`,
+		"/proxies":                        testSelectors,
+		"/providers/proxies/subscription": testProvider,
+	}
+	client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/memory" {
+			io.WriteString(w, data[r.URL.Path])
+			return
+		}
+		io.WriteString(w, "{\"inuse\":0}\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-ready:
+		case <-r.Context().Done():
+			return
+		case <-stop:
+			return
+		}
+		io.WriteString(w, "{\"inuse\":3456789,\"oslimit\":0}\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+			close(released)
+		case <-stop:
+		}
+	})
+	defer close(stop)
+	state, err := client.state()
+	if err != nil || state["memory"] != uint64(0) {
+		t.Fatal("Expected initial dashboard while waiting for memory")
+	}
+	close(ready)
+	select {
+	case <-released:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("Dashboard did not read and close the memory stream")
+	}
+	next, err := client.state()
+	if err != nil || next["memory"] != uint64(3456789) {
+		t.Fatalf("Unexpected memory sample %v, error %v", next["memory"], err)
 	}
 }

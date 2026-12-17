@@ -1,5 +1,5 @@
 appname=lan31
-version=1.1.0
+version=1.1.1
 display_name=旁路由
 desc=查看家庭网络流量、连接和分流规则，切换订阅配置和任意地区节点，按需测延迟。沿用现有 Mihomo 旁路由，仅供管理员使用。
 platform=x86

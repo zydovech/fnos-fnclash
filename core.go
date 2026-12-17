@@ -33,6 +33,11 @@ var (
 type core struct {
 	client *http.Client
 	writes sync.Mutex
+	memory struct {
+		sync.Mutex
+		requested time.Time
+		used      uint64
+	}
 }
 
 func newCore(dir string) *core {
@@ -247,6 +252,43 @@ func (c *core) setMode(mode string) error {
 	return nil
 }
 
+func (c *core) cachedMemory() uint64 {
+	c.memory.Lock()
+	defer c.memory.Unlock()
+	if time.Since(c.memory.requested) >= 5*time.Second {
+		c.memory.requested = time.Now()
+		go c.sampleMemory()
+	}
+	return c.memory.used
+}
+
+func (c *core) sampleMemory() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost/memory", nil)
+	if err != nil {
+		return
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var sample struct{ Inuse uint64 }
+	if resp.StatusCode == http.StatusOK {
+		stream := json.NewDecoder(io.LimitReader(resp.Body, 4096))
+		for sample.Inuse == 0 {
+			if err := stream.Decode(&sample); err != nil {
+				sample.Inuse = 0
+				break
+			}
+		}
+	}
+	c.memory.Lock()
+	c.memory.used = sample.Inuse
+	c.memory.Unlock()
+}
+
 func (c *core) state() (map[string]any, error) {
 	var version struct{ Version string }
 	var config coreSettings
@@ -263,6 +305,9 @@ func (c *core) state() (map[string]any, error) {
 	}
 	if err := c.request(http.MethodGet, "/connections", nil, &stats); err != nil {
 		return nil, err
+	}
+	if stats.Memory == 0 {
+		stats.Memory = c.cachedMemory()
 	}
 	selected, groups, provider, err := c.selections()
 	if err != nil {

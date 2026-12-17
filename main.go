@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/metrics"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +73,12 @@ type trusted struct{}
 
 var startedAt = time.Now()
 var csrfKey = []byte(rand.Text())
+
+func panelMemory() uint64 {
+	samples := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(samples)
+	return samples[0].Value.Uint64() - samples[1].Value.Uint64()
+}
 
 func csrfToken(uid string) string {
 	mac := hmac.New(sha256.New, csrfKey)
@@ -133,6 +140,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s, e := a.core.state()
 			if e == nil {
 				cfg.describe(s)
+				s["appMemory"] = panelMemory()
 				s["uptime"] = int64(time.Since(startedAt).Seconds())
 				s["csrf"] = csrfToken(h.Get("X-Trim-Userid"))
 			}
