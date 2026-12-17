@@ -705,7 +705,10 @@ function navigate(page) {
   nav.querySelector('[aria-current]').removeAttribute('aria-current');
   current.setAttribute('aria-current', 'page');
   el('title').textContent = page === 'rules' ? '分流规则' : current.textContent;
-  if (host) host.sdk.setTitle(page === 'home' ? '旁路由' : el('title').textContent).catch(() => {});
+  if (host) {
+    document.title = page === 'home' ? '旁路由' : el('title').textContent;
+    host.sdk?.setTitle(document.title).catch(() => {});
+  }
   el('retry').hidden = page === 'profiles';
   el('add-profile').hidden = page !== 'profiles';
   el('back-tools').hidden = page !== 'rules';
@@ -763,7 +766,22 @@ function selectPage(page) {
   navigate(page);
 }
 
+async function syncMobileTheme() {
+  try {
+    if (!host.sdk) {
+      const { TrimApp } = await import('./trim.js');
+      host.sdk = new TrimApp({appName:'lan31'});
+    }
+    const theme = mobileTheme(await host.sdk.getPlatformConfig());
+    if (theme) {
+      host.theme = theme;
+      systemTheme();
+    }
+  } catch {}
+}
+
 if (host) {
+  syncMobileTheme();
   history.replaceState({page:'home'}, '');
   window.addEventListener('popstate', event => {
     if (dialog.open) {
@@ -839,10 +857,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopReading();
   else {
     reload();
-    if (host) host.sdk.getPlatformConfig().then(config => {
-      host.theme = config.theme;
-      systemTheme();
-    }).catch(() => {});
+    if (host) syncMobileTheme();
   }
 });
 poll();

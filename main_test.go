@@ -474,6 +474,9 @@ func TestMobileLaunch(t *testing.T) {
 		}
 		for _, invalid := range []map[string]string{
 			{"User-Agent": "Mobile Safari"},
+			{"User-Agent": "FNAppVer/9.99.9"},
+			{"Origin": "https://unrelated.test", "Referer": origin + "/"},
+			{"Origin": "", "Referer": origin + "/"},
 			{"X-Trim-Userid": "1001"},
 			{"X-Trim-Isadmin": "false"},
 			{"X-Lan31-Start": start + "x"},
@@ -485,6 +488,16 @@ func TestMobileLaunch(t *testing.T) {
 		} {
 			if got := exchange(invalid); got.Code != 403 {
 				t.Errorf("Invalid session exchange got %d", got.Code)
+			}
+		}
+		for _, compatible := range []map[string]string{
+			{"User-Agent": ua + " Mobile"},
+			{"Referer": origin + "/"},
+			{"Referer": ""},
+			{"Origin": "", "Sec-Fetch-Dest": "", "Sec-Fetch-Site": ""},
+		} {
+			if got := exchange(compatible); got.Code != 200 {
+				t.Errorf("Mobile exchange failed behind the gateway, got %d", got.Code)
 			}
 		}
 		got := exchange(nil)

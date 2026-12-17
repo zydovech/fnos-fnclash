@@ -38,6 +38,8 @@ async function open(t, bridge) {
     const name = request.url().slice(base.length);
     if (name === '') return route.fulfill({contentType:'text/html; charset=utf-8', body:html});
     if (name === 'mobile-session') {
+      if (bridge === 'network') return route.abort();
+      if (bridge === 'invalid-session') return route.fulfill({contentType:'text/html',body:'<html></html>'});
       calls.push(name);
       if (request.method() !== 'POST' || request.headers()['x-lan31-start'] !== 'bootstrap' || bridge === 'expired') {
         return route.fulfill({status:403});
@@ -61,9 +63,18 @@ async function open(t, bridge) {
   await page.addInitScript(mode => {
     if (mode === 'absent') return;
     window.flutter_inappwebview = {
-      _platformReady:true,
+      _platformReady:mode !== 'early',
       async callHandler(method) {
         if (mode === 'broken') return null;
+        if (mode === 'object') return {code:0, result:{theme:'dark', language:'zh-CN'}};
+        if (mode === 'denied') return JSON.stringify({code:1, result:JSON.stringify({theme:'dark'})});
+        if (mode === 'old') return JSON.stringify({result:JSON.stringify({nightMode:true,language:'zh-CN'})});
+        if (mode === 'partial') {
+          if (method === 'getPlatformConfig') throw new Error('Unavailable');
+          return JSON.stringify({code:0,result:JSON.stringify({appApi:'v1'})});
+        }
+        if (mode === 'early') return {data:{theme:'dark'}};
+        if (mode === 'platform-only') return method === 'getPlatformConfig' ? {theme:'dark'} : null;
         const data = method === 'getAppMessage' ? {appApi:'v1'} : {theme:'dark', language:'zh-CN'};
         return JSON.stringify({code:0, result:JSON.stringify(data)});
       },
@@ -74,13 +85,30 @@ async function open(t, bridge) {
   return {page, calls, submissions};
 }
 
-for (const condition of ['absent','broken','expired']) {
+for (const [condition,reason] of Object.entries({
+  absent:/未检测到飞牛/, broken:/未返回有效/, denied:/未返回有效/, expired:/管理员登录/,
+  network:/无法连接飞牛网关/, 'invalid-session':/会话响应异常/,
+})) {
   test('management stays unavailable when mobile access is ' + condition, async t => {
     const {page, calls} = await open(t, condition);
     if (condition === 'absent') await page.clock.fastForward(10000);
-    await page.getByText(/未能连接飞牛/).waitFor();
+    await page.getByText(reason).waitFor();
     assert.deepEqual(calls, condition === 'expired' ? ['mobile-session'] : []);
     assert.equal(await page.getByRole('button').count(), 0);
+  });
+}
+
+for (const format of ['object','old','partial','early','platform-only']) {
+  test('Android can open when the host response is ' + format, async t => {
+    const {page, calls} = await open(t, format);
+    await page.getByText('Sample node',{exact:true}).first().waitFor();
+    if (format !== 'partial') {
+      assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
+    }
+    assert.equal(calls.filter(name => name === 'mobile-session').length, 1);
+    await page.locator('nav [data-page=tools]').tap();
+    await page.locator('#tools').waitFor();
+    assert(!calls.includes('api/delay'));
   });
 }
 

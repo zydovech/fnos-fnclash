@@ -111,7 +111,7 @@ func mobileLaunch(r *http.Request) bool {
 }
 
 func mobileStart(r *http.Request) string {
-	return csrfToken("mobile:" + r.Header.Get("X-Trim-Userid") + ":" + r.UserAgent())
+	return csrfToken("mobile:" + r.Header.Get("X-Trim-Userid") + ":" + mobileVersion.FindString(r.UserAgent()))
 }
 
 func mobileExchange(r *http.Request) bool {
@@ -128,7 +128,7 @@ func mobileExchange(r *http.Request) bool {
 		return h.Get("Origin") != ""
 	}
 	ref, err := url.Parse(r.Referer())
-	return err == nil && ref.Path == prefix+"/"
+	return err == nil && (ref.Path == prefix+"/" || (ref.Path == "/" && h.Get("Origin") != ""))
 }
 
 func sameOriginRequest(h http.Header) bool {
