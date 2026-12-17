@@ -13,7 +13,7 @@ function inDesktopWindow() {
 function openPanel() {
   const app = document.createElement('script');
   app.src = '/app/lan31/app.js';
-  app.onerror = () => launchError('加载失败，请从飞牛重新打开旁路由。');
+  app.onerror = () => launchError('加载失败，请从飞牛重新打开应用。');
   document.head.append(app);
 }
 
@@ -84,7 +84,7 @@ async function launchMobile(start) {
   const host = await mobileHost();
   if (!host) {
     delete document.documentElement.dataset.launch;
-    launchError(host === null ? '飞牛 App 未返回有效的应用信息。请关闭旁路由后重新打开。'
+    launchError(host === null ? '飞牛 App 未返回有效的应用信息。请关闭应用后重新打开。'
       : '未检测到飞牛 App 的应用接口。请从飞牛 App 的应用列表重新打开。');
     return;
   }
@@ -98,11 +98,11 @@ async function launchMobile(start) {
       headers:{'X-Lan31-Start':start.content, 'Content-Type':'application/json'}, body:'{}',
     });
     if (response.status === 401 || response.status === 403) {
-      return launchError('无法验证飞牛管理员登录，请重新登录后打开旁路由。');
+      return launchError('无法验证飞牛管理员登录，请重新登录后打开应用。');
     }
     if (!response.ok) return launchError('飞牛网关暂不可用（HTTP ' + response.status + '），请稍后重试。');
     const result = await response.json().catch(() => null);
-    if (!result?.session) return launchError('飞牛会话响应异常，请重新登录后打开旁路由。');
+    if (!result?.session) return launchError('飞牛会话响应异常，请重新登录后打开应用。');
     start.name = 'lan31-session';
     start.content = result.session;
     window.lan31Host = host;
@@ -122,5 +122,5 @@ if (!start && inDesktopWindow()) {
 } else if (start && window === window.top && /FNAppVer\/\d+\.\d+/.test(navigator.userAgent)) {
   launchMobile(start);
 } else {
-  launchError('请登录飞牛，在桌面或手机 App 内打开「旁路由」。');
+  launchError(`请登录飞牛，在桌面或手机 App 内打开「${document.title}」。`);
 }

@@ -29,7 +29,7 @@ start() {
         if [[ -S "$socket" ]]; then return 0; fi
     done
     stop
-    printf '旁路由管理页面启动失败，请检查应用日志 %s。\n' "$log" >"${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    printf '应用启动失败，请检查应用日志 %s。\n' "$log" >"${TRIM_TEMP_LOGFILE:-/dev/stderr}"
     exit 1
 }
 

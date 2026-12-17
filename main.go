@@ -161,7 +161,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch path {
 	case "/mobile-session":
 		if !mobileExchange(r) {
-			http.Error(w, "请从飞牛 App 重新打开旁路由。", http.StatusForbidden)
+			http.Error(w, "请从飞牛 App 重新打开应用。", http.StatusForbidden)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -174,7 +174,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if path == "" || path == "/" || path == "/index.html" {
 			if path != "/" || (!desktopLaunch(r) && !mobileLaunch(r)) {
-				http.Error(w, "请登录飞牛，在桌面或手机 App 内打开「旁路由」。", http.StatusForbidden)
+				http.Error(w, "请登录飞牛，在桌面或手机 App 内打开「飞流」。", http.StatusForbidden)
 				return
 			}
 			path = "/index.html"
@@ -203,7 +203,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond := func(code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 	fail := func(code int, msg string) { respond(code, map[string]string{"error": msg}) }
 	if !windowAccess(h) {
-		fail(403, "请登录飞牛，在桌面或手机 App 内重新打开「旁路由」。")
+		fail(403, "请登录飞牛，在桌面或手机 App 内重新打开「飞流」。")
 		return
 	}
 	if r.Method == "GET" {

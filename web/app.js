@@ -6,6 +6,7 @@ session.remove();
 document.body.hidden = false;
 
 const host = window.lan31Host;
+const homeTitle = document.title;
 const el = (id) => document.getElementById(id);
 const modes = { rule: '规则分流', direct: '全局直连', global: '全局代理' };
 const policies = { IKUUU: '海外代理', DIRECT: '直连', REJECT: '拒绝' };
@@ -483,7 +484,7 @@ function changeProfile(action, profile) {
   const messages = {
     add: ['添加配置', '添加', '保存后可在配置列表中手动切换。', '已添加配置'],
     edit: ['编辑配置', '保存', active ? '更换当前链接将重载配置，连接可能短暂中断，出站模式将恢复为规则。' : '保存后不会切换当前配置。', '配置已保存'],
-    activate: ['使用“' + title + '”？', '切换', '将重载配置和节点，所有经过旁路由的设备都可能短暂断网，出站模式将恢复为规则。', '已切换配置'],
+    activate: ['使用“' + title + '”？', '切换', '将重载配置和节点，所有经过此网关的设备都可能短暂断网，出站模式将恢复为规则。', '已切换配置'],
     delete: ['删除“' + title + '”？', '删除', '删除后无法恢复。请确保已保存订阅链接。', '配置已删除'],
   };
   const [caption, label, hint, success] = messages[action];
@@ -532,9 +533,9 @@ function changeProfile(action, profile) {
 function chooseMode(mode) {
   if (mode === state.mode) return;
   const info = {
-    global: '所有经过旁路由的流量都将走代理，国内访问也会受到影响。',
-    direct: '所有经过旁路由的流量都将直连，部分海外网站可能无法访问。',
-    rule: '所有经过旁路由的设备都将按规则分流，国内和未匹配的地址默认直连。',
+    global: '所有经过此网关的流量都将走代理，国内访问也会受到影响。',
+    direct: '所有经过此网关的流量都将直连，部分海外网站可能无法访问。',
+    rule: '所有经过此网关的设备都将按规则分流，国内和未匹配的地址默认直连。',
   };
   openForm('切换到' + modes[mode] + '？', '切换', info[mode] + '重载配置后恢复规则模式。', '',
     () => mutate('mode', { mode }, '已切换到' + modes[mode]));
@@ -706,7 +707,7 @@ function navigate(page) {
   current.setAttribute('aria-current', 'page');
   el('title').textContent = page === 'rules' ? '分流规则' : current.textContent;
   if (host) {
-    document.title = page === 'home' ? '旁路由' : el('title').textContent;
+    document.title = page === 'home' ? homeTitle : el('title').textContent;
     host.sdk?.setTitle(document.title).catch(() => {});
   }
   el('retry').hidden = page === 'profiles';

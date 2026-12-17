@@ -112,6 +112,18 @@ for (const format of ['object','old','partial','early','platform-only']) {
   });
 }
 
+test('the mobile home title matches the installed app after returning from another tab', async t => {
+  const {page} = await open(t, 'working');
+  const manifest = readFileSync(join(__dirname, 'fpk', 'manifest'), 'utf8');
+  const name = manifest.match(/^display_name=(.+)$/m)[1].trim();
+  await page.locator('nav [data-page=tools]').waitFor();
+  assert.equal(await page.title(), name);
+  await page.locator('nav [data-page=tools]').tap();
+  assert.equal(await page.title(), await page.locator('nav [data-page=tools]').innerText());
+  await page.locator('nav [data-page=home]').tap();
+  assert.equal(await page.title(), name);
+});
+
 test('mobile navigation follows the host theme and back closes a sheet before leaving rules', async t => {
   const {page,calls} = await open(t,'working');
   await page.getByText('Sample node',{exact:true}).first().waitFor();
