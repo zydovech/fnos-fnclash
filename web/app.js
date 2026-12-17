@@ -5,6 +5,7 @@ const sessionToken = session.content;
 session.remove();
 document.body.hidden = false;
 
+const host = window.lan31Host;
 const el = (id) => document.getElementById(id);
 const modes = { rule: '规则分流', direct: '全局直连', global: '全局代理' };
 const policies = { IKUUU: '海外代理', DIRECT: '直连', REJECT: '拒绝' };
@@ -452,7 +453,16 @@ function openForm(title, label, hint, kind, commit) {
   el('rule-form').hidden = kind !== 'rule';
   el('form-error').hidden = true;
   commitForm = commit;
+  if (host) {
+    history.pushState({page:section, sheet:true}, '');
+    el('caption').autofocus = true;
+  }
   dialog.showModal();
+  if (host) {
+    fitSheet();
+    dialog.scrollTop = 0;
+    return;
+  }
   if (kind === 'subscription') el('url').focus();
   if (kind === 'rule') el('domain').focus();
 }
@@ -501,7 +511,7 @@ function changeProfile(action, profile) {
   if (editing) {
     el('profile-name').value = profile?.name || '';
     el('url').placeholder = profile ? '留空保留原链接' : 'https://';
-    el('profile-name').focus();
+    if (!host) el('profile-name').focus();
   }
 }
 
@@ -681,6 +691,7 @@ function navigate(page) {
   nav.querySelector('[aria-current]').removeAttribute('aria-current');
   current.setAttribute('aria-current', 'page');
   el('title').textContent = page === 'rules' ? '分流规则' : current.textContent;
+  if (host) host.sdk.setTitle(page === 'home' ? '旁路由' : el('title').textContent).catch(() => {});
   el('retry').hidden = page === 'profiles';
   el('add-profile').hidden = page !== 'profiles';
   el('back-tools').hidden = page !== 'rules';
@@ -705,19 +716,57 @@ function themePreference() {
 }
 
 function systemTheme() {
-  const saved = themePreference();
-  applyTheme(saved ? saved === 'dark' : scheme.matches);
+  const saved = host ? host.override ?? host.theme : themePreference();
+  applyTheme(saved === 'dark' || saved !== 'light' && scheme.matches);
 }
 
 el('quick-theme').onclick = el('theme').onclick = () => {
   const dark = !document.documentElement.hasAttribute('data-dark');
   applyTheme(dark);
+  if (host) {
+    host.override = dark ? 'dark' : 'light';
+    return;
+  }
   try { localStorage.setItem('lan31.theme', dark ? 'dark' : 'light'); } catch {}
 };
 scheme.addEventListener('change', systemTheme);
 systemTheme();
 
-document.querySelectorAll('[data-page]').forEach(b => { b.onclick = () => navigate(b.dataset.page); });
+function fitSheet() {
+  if (!dialog.open || !window.visualViewport) return;
+  const {height, offsetTop} = window.visualViewport;
+  dialog.toggleAttribute('data-short', height < 280);
+  dialog.style.setProperty('--visible', height + 'px');
+  dialog.style.setProperty('--keyboard', Math.max(0, window.innerHeight - height - offsetTop) + 'px');
+}
+
+function selectPage(page) {
+  if (host && section === 'rules' && page !== 'rules') {
+    history.back();
+  } else if (host && page === 'rules') {
+    history.pushState({page}, '');
+  }
+  navigate(page);
+}
+
+if (host) {
+  history.replaceState({page:'home'}, '');
+  window.addEventListener('popstate', event => {
+    if (dialog.open) {
+      if (pending) history.pushState({page:section, sheet:true}, '');
+      else dialog.close();
+      return;
+    }
+    if (section === 'rules') navigate('tools');
+    else if (event.state?.page === 'rules' && !event.state.sheet) navigate('rules');
+  });
+  window.visualViewport?.addEventListener('resize', fitSheet);
+  window.visualViewport?.addEventListener('scroll', fitSheet);
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog && event.clientY < dialog.getBoundingClientRect().top && !pending) dialog.close();
+  });
+}
+document.querySelectorAll('[data-page]').forEach(b => { b.onclick = () => selectPage(b.dataset.page); });
 
 el('collapse').onclick = () => {
   const compact = document.documentElement.toggleAttribute('data-compact');
@@ -746,6 +795,7 @@ el('create').onclick = () => changeRule(state.overrides.length);
 el('cancel').onclick = () => dialog.close();
 dialog.addEventListener('cancel', e => { if (pending) e.preventDefault(); });
 dialog.addEventListener('close', () => {
+  if (host && history.state?.sheet) history.back();
   dialog.querySelector('form').reset();
   commitForm = null;
 });
@@ -773,6 +823,12 @@ el('retry').onclick = reload;
 el('error').querySelector('button').onclick = reload;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) stopReading();
-  else reload();
+  else {
+    reload();
+    if (host) host.sdk.getPlatformConfig().then(config => {
+      host.theme = config.theme;
+      systemTheme();
+    }).catch(() => {});
+  }
 });
 poll();

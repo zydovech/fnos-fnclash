@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/app/lan31/style.css">
   <script src="/app/lan31/nacl.min.js" defer></script>
   <script src="/app/lan31/seal.js" defer></script>
-  <script src="/app/lan31/desktop.js" defer></script>
+  <script src="/app/lan31/launch.js" defer></script>
 </head>
 <body hidden>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -242,7 +242,7 @@
 </main>
 <dialog aria-labelledby="caption">
   <form method="dialog" autocomplete="off">
-    <h2 id="caption"></h2>
+    <h2 id="caption" tabindex="-1"></h2>
     <div id="subscription-form" hidden>
       <label>配置名称<input type="text" id="profile-name" placeholder="可选" autocomplete="off" spellcheck="false" maxlength="80"></label>
       <label>订阅链接<input type="password" id="url" autocomplete="new-password" inputmode="url" spellcheck="false" autocapitalize="none" placeholder="https://"></label>

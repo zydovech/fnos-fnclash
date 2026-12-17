@@ -1,0 +1,110 @@
+'use strict';
+
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { chromium } = require('playwright-core');
+
+const base = 'https://nas.invalid/app/lan31/';
+const read = name => readFileSync(join(__dirname, 'web', name), 'utf8');
+const html = read('index.html').replace('lan31-session', 'lan31-start').replace('{{session}}', 'bootstrap');
+const state = {
+  mode:'rule', selected:'Sample node', nodes:[{name:'Sample node', type:'Test'}],
+  profiles:[{id:'one', name:'Example'}], active:'one', overrides:[],
+  download:0, upload:0, connections:0, memory:100, appMemory:20,
+};
+let browser;
+
+before(async () => {
+  browser = await chromium.launch({executablePath:process.env.CHROME_PATH, args:['--disable-background-networking']});
+});
+after(() => browser?.close());
+
+async function open(t, bridge) {
+  const page = await browser.newPage({
+    offline:true, isMobile:true, hasTouch:true, viewport:{width:320, height:568},
+    colorScheme:'light', reducedMotion:'reduce', serviceWorkers:'block',
+    userAgent:'Mozilla/5.0 (Linux; Android) FNAppType/Android FNAppVer/1.36.0',
+  });
+  t.after(() => page.close());
+  page.setDefaultTimeout(4000);
+  const calls = [];
+  await page.route('**/*', route => {
+    const request = route.request();
+    if (!request.url().startsWith(base)) return route.abort();
+    const name = request.url().slice(base.length);
+    if (name === '') return route.fulfill({contentType:'text/html; charset=utf-8', body:html});
+    if (name === 'mobile-session') {
+      calls.push(name);
+      if (request.method() !== 'POST' || request.headers()['x-lan31-start'] !== 'bootstrap' || bridge === 'expired') {
+        return route.fulfill({status:403});
+      }
+      return route.fulfill({json:{session:'window-token'}});
+    }
+    if (name.startsWith('api/')) {
+      calls.push(name);
+      if (request.method() !== 'GET' || request.headers()['x-lan31-csrf'] !== 'window-token') {
+        return route.fulfill({status:403});
+      }
+      return route.fulfill({json:name === 'api/state' ? state : []});
+    }
+    if (!/^[a-z.]+\.(css|js)$/.test(name)) return route.abort();
+    return route.fulfill({contentType:name.endsWith('.css') ? 'text/css' : 'text/javascript', body:read(name)});
+  });
+  await page.addInitScript(mode => {
+    if (mode === 'absent') return;
+    window.flutter_inappwebview = {
+      _platformReady:true,
+      async callHandler(method) {
+        if (mode === 'broken') return null;
+        const data = method === 'getAppMessage' ? {appApi:'v1'} : {theme:'dark', language:'zh-CN'};
+        return JSON.stringify({code:0, result:JSON.stringify(data)});
+      },
+    };
+  }, bridge);
+  if (bridge === 'absent') await page.clock.install();
+  await page.goto(base);
+  return {page, calls};
+}
+
+for (const condition of ['absent','broken','expired']) {
+  test('management stays unavailable when mobile access is ' + condition, async t => {
+    const {page, calls} = await open(t, condition);
+    if (condition === 'absent') await page.clock.fastForward(10000);
+    await page.getByText(/未能连接飞牛/).waitFor();
+    assert.deepEqual(calls, condition === 'expired' ? ['mobile-session'] : []);
+    assert.equal(await page.getByRole('button').count(), 0);
+  });
+}
+
+test('mobile navigation follows the host theme and back closes a sheet before leaving rules', async t => {
+  const {page,calls} = await open(t,'working');
+  await page.getByText('Sample node',{exact:true}).first().waitFor();
+  assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
+  await page.locator('nav [data-page=tools]').tap();
+  await page.locator('#tools [data-page=rules]').tap();
+  await page.locator('#create').tap();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await page.locator('input:focus').count(), 0);
+  await page.goBack();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  assert(await page.locator('#rules').isVisible());
+  await page.goBack();
+  await page.locator('#tools').waitFor();
+  await page.locator('nav [data-page=profiles]').tap();
+  await page.locator('#add-profile').tap();
+  await page.getByRole('dialog').waitFor();
+  assert.equal(await page.locator('input:focus').count(), 0);
+  await page.locator('#url').tap();
+  await page.setViewportSize({width:320,height:300});
+  await page.waitForFunction(() => {
+    const button = document.getElementById('submit').getBoundingClientRect();
+    return button.top >= 0 && button.bottom <= window.innerHeight;
+  });
+  await page.locator('#cancel').tap();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  assert.equal(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(calls[0],'mobile-session');
+  assert(!calls.includes('api/delay'));
+});

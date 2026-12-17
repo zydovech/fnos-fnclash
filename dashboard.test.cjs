@@ -26,7 +26,7 @@ function launch(t, desktop) {
 
 test('opening the app directly reveals no dashboard or controls', t => {
   const w = launch(t, false);
-  w.eval(read('desktop.js'));
+  w.eval(read('launch.js'));
   assert.equal(w.document.querySelector('button'), null);
   assert(!w.document.documentElement.outerHTML.includes('test-window'));
 });
@@ -57,7 +57,7 @@ test('the dashboard preserves full node names for selection and never runs a lat
     const response = url.endsWith('/state') ? structuredClone(state) : [];
     return { ok: true, status: 200, json: async () => response };
   };
-  w.eval(read('desktop.js'));
+  w.eval(read('launch.js'));
   assert(query('script[src="/app/lan31/app.js"]'));
   w.eval(read('app.js'));
   await tick();

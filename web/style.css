@@ -455,3 +455,88 @@ dialog button {min-width:74px}
   #selected {font-size:20px}
   #node-type {font-size:11px}
 }
+:root[data-launch]::before,.launch-note {display:grid;place-items:center;min-height:100dvh;padding:0 30px;text-align:center;line-height:1.8;color:var(--sub);background:var(--bg)}
+:root[data-launch]::before {content:attr(data-launch)}
+@media (prefers-color-scheme:dark) {
+  :root[data-launch]::before,.launch-note {background:#0e1420;color:#ccd8ed}
+}
+:root[data-mobile] {
+  --head:54px;
+  --left:max(var(--inset),env(safe-area-inset-left,0px));
+  --right:max(var(--inset),env(safe-area-inset-right,0px));
+  --bottom:env(safe-area-inset-bottom,0px);
+  --shadow:none;
+  background:var(--bg);
+  overscroll-behavior-y:contain;
+  scroll-padding-block:58px calc(85px + var(--bottom));
+}
+[data-mobile] main {padding-left:var(--left);padding-right:var(--right)}
+[data-mobile] header {gap:8px}
+[data-mobile] h1 {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+[data-mobile] header .right {gap:2px}
+[data-mobile] #status {font-size:13px;font-weight:550;gap:7px;background:none;padding:0 4px}
+[data-mobile] #status::before {width:7px;height:7px;box-shadow:0 0 0 4px var(--muted)}
+[data-mobile] #status.online::before {box-shadow:0 0 0 4px var(--mint)}
+[data-mobile] #status.offline::before {box-shadow:0 0 0 4px var(--pink)}
+[data-mobile] header .icon {border:0;background:none;color:var(--text)}
+[data-mobile] header .icon svg {width:20px;height:20px}
+[data-mobile] button {touch-action:manipulation;-webkit-user-select:none;user-select:none}
+[data-mobile] button:active:not(:disabled) {opacity:.64}
+[data-mobile] :is(.icon,.delay) {width:44px;height:44px}
+[data-mobile] .delay {min-width:44px;width:auto}
+[data-mobile] :is(.tool,.pair,.node-text strong) {font-size:15px}
+[data-mobile] :is(.primary,.soft,.text,.search,#pick,#add-profile,dialog input,dialog select) {min-height:44px}
+[data-mobile] :is(.search input,dialog input,dialog select) {font-size:16px}
+[data-mobile] #add-profile {background:none;color:var(--accent);font-size:15px;padding:0 2px 0 8px;box-shadow:none}
+[data-mobile] .search input::placeholder {font-size:14px}
+[data-mobile] .search-row,[data-mobile] #flows>.line {position:sticky;top:0;z-index:2;background:var(--bg);padding:7px 0;margin:-7px 0}
+[data-mobile] dialog {max-height:calc(var(--visible,100dvh) - 12px);overscroll-behavior:contain;bottom:var(--keyboard,0px)}
+[data-mobile] dialog button {font-size:16px;flex:1}
+[data-mobile] dialog label {font-size:14px}
+[data-mobile] #caption {outline:none}
+[data-mobile]:has(dialog[open]) {overflow:hidden}
+@media (max-width:700px) {
+  [data-mobile] aside {padding:4px var(--right) calc(4px + var(--bottom)) var(--left);background:var(--panel)}
+  [data-mobile] nav button {height:52px;gap:3px}
+  [data-mobile] nav svg {width:23px;height:23px}
+  [data-mobile] nav button[aria-current] {color:var(--accent);font-weight:600}
+  [data-mobile] nav button[aria-current] svg {stroke-width:2.1}
+  [data-mobile] #home {grid-template-rows:241px 216px auto auto auto}
+  [data-mobile] #home .status-card {grid-template-rows:1fr 65px}
+  [data-mobile] #pick {min-height:40px;border-radius:12px}
+  [data-mobile] .segmented button {height:38px}
+  [data-mobile] .gateway {margin:9px 0 13px}
+  [data-mobile] .details button {min-height:40px}
+  [data-mobile] .profile-summary .right {gap:0;margin-right:0}
+  [data-mobile] .tabs button {height:36px}
+  [data-mobile] .preview .icon {width:34px;margin-right:0}
+  [data-mobile] .subscription .actions {justify-content:space-between}
+  [data-mobile] .subscription .actions .soft {flex:1}
+  [data-mobile] .node-list {gap:8px}
+  [data-mobile] .node {min-height:72px}
+}
+@media (max-width:700px), (max-height:500px) {
+  [data-mobile] dialog {
+    position:fixed;inset:auto 0 var(--keyboard,0px);
+    width:min(100%,530px);max-width:100%;margin:0 auto;
+    padding:22px 20px max(16px,var(--bottom));border-radius:23px 23px 0 0;
+  }
+  [data-mobile] dialog:not([data-short]) .actions {position:sticky;bottom:0;padding-top:10px;margin-top:10px;background:var(--panel);box-shadow:0 18px 0 0 var(--panel)}
+  [data-mobile] dialog h2 {font-size:18px}
+  [data-mobile] dialog button {min-height:46px;border-radius:13px}
+  [data-mobile] dialog input,[data-mobile] dialog select {height:46px;border-radius:12px}
+}
+@media (min-width:701px) and (max-height:500px) {
+  :root[data-mobile] {--rail:68px;--head:48px}
+  [data-mobile] aside {width:calc(var(--rail) + env(safe-area-inset-left,0px));padding:0 6px var(--bottom) calc(6px + env(safe-area-inset-left,0px));overflow:auto}
+  [data-mobile] :is(.brand,.rail-end) {display:none}
+  [data-mobile] nav {margin:auto 0;gap:0}
+  [data-mobile] nav button {flex-direction:column;padding:0;gap:3px;justify-content:center;height:clamp(46px,18dvh,64px)}
+  [data-mobile] nav span {font-size:11px}
+  [data-mobile] main {padding-left:calc(var(--inset) + env(safe-area-inset-left,0px));padding-bottom:calc(var(--bottom) + 20px)}
+  [data-mobile] #home {grid-template-rows:242px 195px auto}
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-mobile] dialog[open] {animation:slide-up .22s cubic-bezier(.2,.72,.25,1)}
+  @keyframes slide-up {from {transform:translateY(100%)}}
+}

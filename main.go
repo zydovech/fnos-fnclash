@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/metrics"
 	"slices"
 	"strconv"
@@ -31,7 +32,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/desktop.js web/app.js web/style.css web/nacl.min.js web/seal.js
+//go:embed web/index.html web/launch.js web/trim.js web/app.js web/style.css web/nacl.min.js web/seal.js
 var ui embed.FS
 
 const prefix = "/app/lan31"
@@ -101,14 +102,47 @@ func desktopLaunch(r *http.Request) bool {
 		ref.User == nil && ref.Host != "" && ref.Path == "/" && ref.Fragment == ""
 }
 
-func windowAccess(h http.Header) bool {
+var mobileVersion = regexp.MustCompile(`FNAppVer/[0-9]+(\.[0-9]+)+`)
+
+func mobileLaunch(r *http.Request) bool {
+	dest, site := r.Header.Get("Sec-Fetch-Dest"), r.Header.Get("Sec-Fetch-Site")
+	return mobileVersion.MatchString(r.UserAgent()) && (dest == "" || dest == "document") &&
+		(site == "" || site == "none" || site == "same-origin")
+}
+
+func mobileStart(r *http.Request) string {
+	return csrfToken("mobile:" + r.Header.Get("X-Trim-Userid") + ":" + r.UserAgent())
+}
+
+func mobileExchange(r *http.Request) bool {
+	h := r.Header
+	if r.Method != "POST" || !mobileVersion.MatchString(r.UserAgent()) || !sameOriginRequest(h) ||
+		len(h.Values("X-Lan31-Start")) != 1 || !hmac.Equal([]byte(h.Get("X-Lan31-Start")), []byte(mobileStart(r))) {
+		return false
+	}
+	origin, err := url.Parse(h.Get("Origin"))
+	if err != nil || !permittedWrite(h, origin) {
+		return false
+	}
+	if r.Referer() == "" {
+		return h.Get("Origin") != ""
+	}
+	ref, err := url.Parse(r.Referer())
+	return err == nil && ref.Path == prefix+"/"
+}
+
+func sameOriginRequest(h http.Header) bool {
 	if dest := h.Get("Sec-Fetch-Dest"); dest != "" && dest != "empty" {
 		return false
 	}
 	if site := h.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
 	}
-	return h.Get("X-Lan31") == "1" && len(h.Values("X-Lan31-CSRF")) == 1 &&
+	return true
+}
+
+func windowAccess(h http.Header) bool {
+	return sameOriginRequest(h) && h.Get("X-Lan31") == "1" && len(h.Values("X-Lan31-CSRF")) == 1 &&
 		hmac.Equal([]byte(h.Get("X-Lan31-CSRF")), []byte(csrfToken(h.Get("X-Trim-Userid"))))
 }
 
@@ -125,21 +159,34 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
 	switch path {
-	case "", "/", "/index.html", "/style.css", "/desktop.js", "/app.js", "/nacl.min.js", "/seal.js":
+	case "/mobile-session":
+		if !mobileExchange(r) {
+			http.Error(w, "请从飞牛 App 重新打开旁路由。", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		json.NewEncoder(w).Encode(map[string]string{"session": csrfToken(h.Get("X-Trim-Userid"))})
+		return
+	case "", "/", "/index.html", "/style.css", "/launch.js", "/trim.js", "/app.js", "/nacl.min.js", "/seal.js":
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
 		}
 		if path == "" || path == "/" || path == "/index.html" {
-			if path != "/" || !desktopLaunch(r) {
-				http.Error(w, "请登录飞牛，在桌面打开「旁路由」。", http.StatusForbidden)
+			if path != "/" || (!desktopLaunch(r) && !mobileLaunch(r)) {
+				http.Error(w, "请登录飞牛，在桌面或手机 App 内打开「旁路由」。", http.StatusForbidden)
 				return
 			}
 			path = "/index.html"
 		}
 		data, _ := ui.ReadFile("web" + path)
 		if path == "/index.html" {
-			data = bytes.Replace(data, []byte("{{session}}"), []byte(csrfToken(h.Get("X-Trim-Userid"))), 1)
+			token := csrfToken(h.Get("X-Trim-Userid"))
+			if mobileLaunch(r) {
+				data = bytes.Replace(data, []byte("lan31-session"), []byte("lan31-start"), 1)
+				token = mobileStart(r)
+			}
+			data = bytes.Replace(data, []byte("{{session}}"), []byte(token), 1)
 		}
 		typ := map[string]string{".css": "text/css", ".html": "text/html", ".js": "text/javascript"}[filepath.Ext(path)]
 		w.Header().Set("Content-Type", typ+"; charset=utf-8")
@@ -156,7 +203,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond := func(code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 	fail := func(code int, msg string) { respond(code, map[string]string{"error": msg}) }
 	if !windowAccess(h) {
-		fail(403, "请登录飞牛，在桌面重新打开「旁路由」。")
+		fail(403, "请登录飞牛，在桌面或手机 App 内重新打开「旁路由」。")
 		return
 	}
 	if r.Method == "GET" {

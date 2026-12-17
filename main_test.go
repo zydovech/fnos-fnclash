@@ -323,7 +323,7 @@ func launchFromDesktop(t *testing.T, app *panel, dest, site string) string {
 	return token
 }
 
-func TestDesktopOnly(t *testing.T) {
+func TestStandaloneBrowserDenied(t *testing.T) {
 	app := testPanel(t)
 	for _, test := range []struct{ path, ref, dest, site string }{
 		{"", "", "", ""},
@@ -366,6 +366,83 @@ func TestDesktopTokenBoundToAdministrator(t *testing.T) {
 			res := windowRequest(app, "/api/state", test.uid, "http://nas.test:5666/app/lan31/", test.dest, test.site, test.token)
 			if res.Code != test.want {
 				t.Errorf("Unexpected state status for UID %s, got %d want %d", test.uid, res.Code, test.want)
+			}
+		}
+	}
+}
+
+func TestMobileLaunch(t *testing.T) {
+	app := testPanel(t)
+	const ua = "Mozilla/5.0 (Linux; Android) FNAppType/Android FNAppVer/1.36.0"
+	const origin = "https://nas.test"
+	run := func(method, path string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, origin+prefix+path, nil)
+		req = req.WithContext(context.WithValue(req.Context(), trusted{}, true))
+		req.Header.Set("X-Trim-Userid", "1000")
+		req.Header.Set("X-Trim-Isadmin", "true")
+		req.Header.Set("User-Agent", ua)
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, req)
+		return res
+	}
+	for _, headers := range []map[string]string{
+		{"User-Agent": "Mozilla/5.0 (iPhone) Mobile Safari"},
+		{"Sec-Fetch-Site": "cross-site"},
+		{"Sec-Fetch-Dest": "object"},
+		{"X-Trim-Isadmin": "false"},
+	} {
+		if res := run("GET", "/", headers); res.Code != 403 {
+			t.Errorf("Invalid mobile launch accepted, got %d", res.Code)
+		}
+	}
+	for _, headers := range []map[string]string{
+		{}, {"Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "none"},
+	} {
+		res := run("GET", "/", headers)
+		_, tail, found := strings.Cut(res.Body.String(), `name="lan31-start" content="`)
+		start, _, closed := strings.Cut(tail, `"`)
+		if res.Code != 200 || !found || !closed || start == "" || strings.Contains(res.Body.String(), "lan31-session") {
+			t.Fatalf("Expected a mobile launch without an API session, got status %d", res.Code)
+		}
+		if res := windowRequest(app, "/api/state", "1000", "", "", "", start); res.Code != 403 {
+			t.Fatalf("The launch credential allowed API access, got %d", res.Code)
+		}
+		exchange := func(overrides map[string]string) *httptest.ResponseRecorder {
+			h := map[string]string{
+				"Origin": origin, "Referer": origin + prefix + "/", "X-Lan31-Start": start,
+				"Sec-Fetch-Dest": "empty", "Sec-Fetch-Site": "same-origin",
+			}
+			for key, value := range overrides {
+				h[key] = value
+			}
+			return run("POST", "/mobile-session", h)
+		}
+		for _, invalid := range []map[string]string{
+			{"User-Agent": "Mobile Safari"},
+			{"X-Trim-Userid": "1001"},
+			{"X-Trim-Isadmin": "false"},
+			{"X-Lan31-Start": start + "x"},
+			{"Sec-Fetch-Site": "cross-site"},
+			{"Sec-Fetch-Dest": "document"},
+			{"Origin": "https://unrelated.test"},
+			{"Referer": origin + "/app/other/"},
+			{"Origin": "", "Referer": ""},
+		} {
+			if got := exchange(invalid); got.Code != 403 {
+				t.Errorf("Invalid session exchange got %d", got.Code)
+			}
+		}
+		got := exchange(nil)
+		var result struct{ Session string }
+		if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &result) != nil || result.Session == "" {
+			t.Fatalf("Mobile session unavailable, got %d", got.Code)
+		}
+		for user, want := range map[string]int{"1000": 503, "1001": 403} {
+			if res := windowRequest(app, "/api/state", user, "", "", "", result.Session); res.Code != want {
+				t.Errorf("Mobile session for user %s got %d, want %d", user, res.Code, want)
 			}
 		}
 	}

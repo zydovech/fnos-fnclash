@@ -9,7 +9,21 @@
       "gatewaySocket": "app.sock",
       "url": "/app/lan31/",
       "allUsers": false,
-      "control": { "accessPerm": "hidden" }
+      "control": {
+        "accessPerm": "hidden"
+      },
+      "feature": {
+        "app": {
+          "navigationStyle": "default",
+          "navigationBarTextStyle": "auto",
+          "navigationBarBackgroundColor": "auto",
+          "statusBarStyle": "default",
+          "backgroundColor": "auto",
+          "pageOrientation": "auto",
+          "desktopMode": false,
+          "hideCopyLink": true
+        }
+      }
     }
   }
 }
