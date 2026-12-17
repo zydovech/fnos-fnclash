@@ -57,6 +57,7 @@ async function open(t, bridge) {
       }
       return route.fulfill({json:name === 'api/state' ? state : []});
     }
+    if (name === 'icon.svg') return route.fulfill({contentType:'image/svg+xml', body:read(name)});
     if (!/^[a-z.]+\.(css|js)$/.test(name)) return route.abort();
     return route.fulfill({contentType:name.endsWith('.css') ? 'text/css' : 'text/javascript', body:read(name)});
   });

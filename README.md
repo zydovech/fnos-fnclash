@@ -38,6 +38,8 @@
 
 ## 构建与测试
 
+图标取自 [FlClash 的应用图标](https://github.com/concord-net/FlClash/blob/dc3f620159197a3bfeb99f6d70185266d314de42/assets_source/images/icon/app.svg)，保留原始矢量文件 `web/icon.svg` 和上游许可 `LICENSE.FlClash`。飞牛安装包和入口使用该图标的 64 和 256 像素 PNG。FnClash 是独立的飞牛管理应用。
+
 使用 Go 1.24.3 或更高版本和飞牛官方 fnpack 1.3.4。通过 [飞牛开发文档](https://developer.fnnas.com/docs/cli/fnpack/) 获取打包工具，核对来源和校验值。安装包为自用未签名版本，无需发布到应用中心。
 
 ```sh

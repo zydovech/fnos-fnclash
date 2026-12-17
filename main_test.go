@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,6 +67,7 @@ func TestGatewayPolicy(t *testing.T) {
 		{"", "GET", "true", "", "", "", true, 403},
 		{"/", "GET", "false", "", "", "", true, 403},
 		{"/", "GET", "true", "", "", "", false, 403},
+		{"/icon.svg", "GET", "false", "", "", "", true, 403},
 		{"/api/state", "GET", "true", "", "", "", true, 403},
 		{"/api/state", "GET", "true", "", "1", "", true, 503},
 		{"/api/refresh", "POST", "true", "https://evil.test", "1", "{}", true, 403},
@@ -373,6 +376,20 @@ func launchFromDesktop(t *testing.T, app *panel, dest, site string) string {
 		t.Fatalf("Desktop launch failed with status %d", res.Code)
 	}
 	return token
+}
+
+func TestDashboardIcon(t *testing.T) {
+	res := windowRequest(testPanel(t), "/icon.svg", "1000", "http://nas.test:5666/app/lan31/", "image", "same-origin", "")
+	mediaType, _, err := mime.ParseMediaType(res.Header().Get("Content-Type"))
+	if res.Code != http.StatusOK || err != nil || mediaType != "image/svg+xml" {
+		t.Fatalf("Dashboard icon unavailable: %d %q", res.Code, res.Header().Get("Content-Type"))
+	}
+	var icon struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+	}
+	if err := xml.Unmarshal(res.Body.Bytes(), &icon); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestStandaloneBrowserDenied(t *testing.T) {

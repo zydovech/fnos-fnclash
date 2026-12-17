@@ -14,7 +14,7 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/lan31.XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/app/ui/images" "$stage/config" "$stage/cmd" "$stage/wizard" dist
 cp fpk/{manifest,ICON.PNG,ICON_256.PNG} "$stage/"
-cp LICENSE.go-x LICENSE.tweetnacl LICENSE.yaml NOTICE.yaml "$stage/app/"
+cp LICENSE.FlClash LICENSE.go-x LICENSE.tweetnacl LICENSE.yaml NOTICE.yaml "$stage/app/"
 cp fpk/app/ui/config "$stage/app/ui/"
 cp fpk/app/ui/images/icon_{64,256}.png "$stage/app/ui/images/"
 cp fpk/config/{privilege,resource} "$stage/config/"

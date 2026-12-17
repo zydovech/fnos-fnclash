@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/launch.js web/trim.js web/app.js web/style.css web/nacl.min.js web/seal.js
+//go:embed web/index.html web/icon.svg web/launch.js web/trim.js web/app.js web/style.css web/nacl.min.js web/seal.js
 var ui embed.FS
 
 const prefix = "/app/lan31"
@@ -167,7 +167,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		json.NewEncoder(w).Encode(map[string]string{"session": csrfToken(h.Get("X-Trim-Userid"))})
 		return
-	case "", "/", "/index.html", "/style.css", "/launch.js", "/trim.js", "/app.js", "/nacl.min.js", "/seal.js":
+	case "", "/", "/index.html", "/icon.svg", "/style.css", "/launch.js", "/trim.js", "/app.js", "/nacl.min.js", "/seal.js":
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
@@ -188,7 +188,9 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			data = bytes.Replace(data, []byte("{{session}}"), []byte(token), 1)
 		}
-		typ := map[string]string{".css": "text/css", ".html": "text/html", ".js": "text/javascript"}[filepath.Ext(path)]
+		typ := map[string]string{
+			".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".svg": "image/svg+xml",
+		}[filepath.Ext(path)]
 		w.Header().Set("Content-Type", typ+"; charset=utf-8")
 		if r.Method == "GET" {
 			w.Write(data)
