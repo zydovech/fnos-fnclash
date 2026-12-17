@@ -174,7 +174,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if path == "" || path == "/" || path == "/index.html" {
 			if path != "/" || (!desktopLaunch(r) && !mobileLaunch(r)) {
-				http.Error(w, "请登录飞牛，在桌面或手机 App 内打开「飞流」。", http.StatusForbidden)
+				http.Error(w, "请登录飞牛，在桌面或手机 App 内打开「FnClash」。", http.StatusForbidden)
 				return
 			}
 			path = "/index.html"
@@ -203,7 +203,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond := func(code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 	fail := func(code int, msg string) { respond(code, map[string]string{"error": msg}) }
 	if !windowAccess(h) {
-		fail(403, "请登录飞牛，在桌面或手机 App 内重新打开「飞流」。")
+		fail(403, "请登录飞牛，在桌面或手机 App 内重新打开「FnClash」。")
 		return
 	}
 	if r.Method == "GET" {
