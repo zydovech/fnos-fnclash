@@ -1,5 +1,10 @@
 'use strict';
 
+const session = document.querySelector('meta[name="lan31-session"]');
+const sessionToken = session.content;
+session.remove();
+document.body.hidden = false;
+
 const el = (id) => document.getElementById(id);
 const modes = { rule: '规则分流', direct: '全局直连', global: '全局代理' };
 const policies = { IKUUU: '海外代理', DIRECT: '直连', REJECT: '拒绝' };
@@ -104,7 +109,11 @@ async function request(endpoint, payload, signal) {
       cache: 'no-store',
       redirect: 'error',
       signal,
-      headers: payload ? { 'X-Lan31': '1', 'X-Lan31-CSRF': state.csrf, 'Content-Type': 'application/json' } : { 'X-Lan31': '1' },
+      headers: {
+        'X-Lan31': '1',
+        'X-Lan31-CSRF': sessionToken,
+        ...(payload ? { 'Content-Type': 'application/json' } : {}),
+      },
       body: payload ? JSON.stringify(payload) : undefined,
     });
   } catch (e) {

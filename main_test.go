@@ -62,7 +62,7 @@ func TestGatewayPolicy(t *testing.T) {
 		peer                                     bool
 		want                                     int
 	}{
-		{"", "GET", "true", "", "", "", true, 200},
+		{"", "GET", "true", "", "", "", true, 403},
 		{"/", "GET", "false", "", "", "", true, 403},
 		{"/", "GET", "true", "", "", "", false, 403},
 		{"/api/state", "GET", "true", "", "", "", true, 403},
@@ -293,5 +293,80 @@ rules:
 	}
 	if ok, err := current.subscription(subscription{Action: "activate", ID: profiles[0].ID}, "US West", nil); !ok || err != nil || current.Providers["subscription"].Path != "./providers/first.yaml" {
 		t.Fatal("The original first subscription cannot be restored")
+	}
+}
+
+func windowRequest(app *panel, path, uid, ref, dest, site, token string) *httptest.ResponseRecorder {
+	rq := httptest.NewRequest("GET", "http://nas.test:5666"+prefix+path, nil)
+	rq = rq.WithContext(context.WithValue(rq.Context(), trusted{}, true))
+	rq.Header.Set("X-Trim-Userid", uid)
+	rq.Header.Set("X-Trim-Isadmin", "true")
+	rq.Header.Set("X-Lan31", "1")
+	for k, v := range map[string]string{"Referer": ref, "Sec-Fetch-Dest": dest, "Sec-Fetch-Site": site, "X-Lan31-CSRF": token} {
+		if v != "" {
+			rq.Header.Set(k, v)
+		}
+	}
+	res := httptest.NewRecorder()
+	app.ServeHTTP(res, rq)
+	return res
+}
+
+func launchFromDesktop(t *testing.T, app *panel, dest, site string) string {
+	t.Helper()
+	res := windowRequest(app, "/", "1000", "http://nas.test:5666/", dest, site, "")
+	_, tail, found := strings.Cut(res.Body.String(), `name="lan31-session" content="`)
+	token, _, closed := strings.Cut(tail, `"`)
+	if res.Code != 200 || !found || !closed || token == "" {
+		t.Fatalf("Desktop launch failed with status %d", res.Code)
+	}
+	return token
+}
+
+func TestDesktopOnly(t *testing.T) {
+	app := testPanel(t)
+	for _, test := range []struct{ path, ref, dest, site string }{
+		{"", "", "", ""},
+		{"/", "", "", ""},
+		{"/index.html", "", "", ""},
+		{"/?standalone=1", "", "document", "none"},
+		{"/", "http://nas.test:5666/", "document", "same-origin"},
+		{"/", "https://unrelated.test/", "iframe", "cross-site"},
+		{"/", "http://nas.test:5666/app/lan31/", "", ""},
+		{"/", "http://nas.test:5666/app/other/", "iframe", "same-origin"},
+	} {
+		res := windowRequest(app, test.path, "1000", test.ref, test.dest, test.site, "")
+		if res.Code != 403 || strings.Contains(res.Body.String(), "lan31-session") || strings.Contains(res.Body.String(), "app.js") {
+			t.Errorf("A non-desktop launch %q with destination %q got %d", test.path, test.dest, res.Code)
+		}
+	}
+	for _, path := range []string{"/api/state", "/api/rules", "/api/connections"} {
+		res := windowRequest(app, path, "1000", "http://nas.test:5666/app/lan31/", "", "", "")
+		if res.Code != 403 {
+			t.Errorf("Old standalone tab reached %s, got %d", path, res.Code)
+		}
+	}
+}
+
+func TestDesktopTokenBoundToAdministrator(t *testing.T) {
+	app := testPanel(t)
+	for _, ctx := range []struct{ dest, site string }{{"", ""}, {"iframe", "same-origin"}} {
+		token := launchFromDesktop(t, app, ctx.dest, ctx.site)
+		for _, test := range []struct {
+			uid, token, dest, site string
+			want                   int
+		}{
+			{"1000", token, "", "", 503},
+			{"1000", token, "empty", "same-origin", 503},
+			{"1000", token, "document", "same-origin", 403},
+			{"1000", token, "empty", "cross-site", 403},
+			{"1001", token, "", "", 403},
+			{"1000", token + "x", "", "", 403},
+		} {
+			res := windowRequest(app, "/api/state", test.uid, "http://nas.test:5666/app/lan31/", test.dest, test.site, test.token)
+			if res.Code != test.want {
+				t.Errorf("Unexpected state status for UID %s, got %d want %d", test.uid, res.Code, test.want)
+			}
+		}
 	}
 }

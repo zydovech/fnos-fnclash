@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -30,7 +31,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.js web/style.css web/nacl.min.js web/seal.js
+//go:embed web/index.html web/desktop.js web/app.js web/style.css web/nacl.min.js web/seal.js
 var ui embed.FS
 
 const prefix = "/app/lan31"
@@ -86,6 +87,31 @@ func csrfToken(uid string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+func desktopLaunch(r *http.Request) bool {
+	h := r.Header
+	dest, site := h.Get("Sec-Fetch-Dest"), h.Get("Sec-Fetch-Site")
+	if (dest != "" && dest != "iframe") || (site != "" && site != "same-origin") {
+		return false
+	}
+	if r.Referer() == "" {
+		return dest == "iframe" && site == "same-origin"
+	}
+	ref, err := url.Parse(r.Referer())
+	return err == nil && (ref.Scheme == "http" || ref.Scheme == "https") &&
+		ref.User == nil && ref.Host != "" && ref.Path == "/" && ref.Fragment == ""
+}
+
+func windowAccess(h http.Header) bool {
+	if dest := h.Get("Sec-Fetch-Dest"); dest != "" && dest != "empty" {
+		return false
+	}
+	if site := h.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	return h.Get("X-Lan31") == "1" && len(h.Values("X-Lan31-CSRF")) == 1 &&
+		hmac.Equal([]byte(h.Get("X-Lan31-CSRF")), []byte(csrfToken(h.Get("X-Trim-Userid"))))
+}
+
 func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; object-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -99,15 +125,22 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
 	switch path {
-	case "", "/", "/index.html", "/style.css", "/app.js", "/nacl.min.js", "/seal.js":
+	case "", "/", "/index.html", "/style.css", "/desktop.js", "/app.js", "/nacl.min.js", "/seal.js":
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
 		}
-		if path == "" || path == "/" {
+		if path == "" || path == "/" || path == "/index.html" {
+			if path != "/" || !desktopLaunch(r) {
+				http.Error(w, "请登录飞牛，在桌面打开「旁路由」。", http.StatusForbidden)
+				return
+			}
 			path = "/index.html"
 		}
 		data, _ := ui.ReadFile("web" + path)
+		if path == "/index.html" {
+			data = bytes.Replace(data, []byte("{{session}}"), []byte(csrfToken(h.Get("X-Trim-Userid"))), 1)
+		}
 		typ := map[string]string{".css": "text/css", ".html": "text/html", ".js": "text/javascript"}[filepath.Ext(path)]
 		w.Header().Set("Content-Type", typ+"; charset=utf-8")
 		if r.Method == "GET" {
@@ -122,8 +155,8 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	respond := func(code int, v any) { w.WriteHeader(code); json.NewEncoder(w).Encode(v) }
 	fail := func(code int, msg string) { respond(code, map[string]string{"error": msg}) }
-	if h.Get("X-Lan31") != "1" || h.Get("Sec-Fetch-Site") == "cross-site" {
-		fail(403, "请从飞牛应用内访问")
+	if !windowAccess(h) {
+		fail(403, "请登录飞牛，在桌面重新打开「旁路由」。")
 		return
 	}
 	if r.Method == "GET" {
@@ -142,7 +175,6 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				cfg.describe(s)
 				s["appMemory"] = panelMemory()
 				s["uptime"] = int64(time.Since(startedAt).Seconds())
-				s["csrf"] = csrfToken(h.Get("X-Trim-Userid"))
 			}
 			data, err = s, e
 		case "/api/connections":
@@ -296,12 +328,6 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	respond(200, map[string]bool{"ok": true})
 }
 func permittedWrite(h http.Header, origin *url.URL) bool {
-	if !hmac.Equal([]byte(h.Get("X-Lan31-CSRF")), []byte(csrfToken(h.Get("X-Trim-Userid")))) {
-		return false
-	}
-	if site := h.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		return false
-	}
 	if h.Get("Origin") == "" {
 		return true
 	}
