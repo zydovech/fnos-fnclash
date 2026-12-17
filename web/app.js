@@ -97,7 +97,7 @@ async function request(endpoint, payload, signal) {
       cache: 'no-store',
       redirect: 'error',
       signal,
-      headers: payload ? { 'X-Lan31': '1', 'Content-Type': 'application/json' } : { 'X-Lan31': '1' },
+      headers: payload ? { 'X-Lan31': '1', 'X-Lan31-CSRF': state.csrf, 'Content-Type': 'application/json' } : { 'X-Lan31': '1' },
       body: payload ? JSON.stringify(payload) : undefined,
     });
   } catch (e) {

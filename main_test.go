@@ -71,6 +71,11 @@ func TestGatewayPolicy(t *testing.T) {
 		for k, v := range map[string]string{"X-Trim-Userid": "1000", "X-Trim-Isadmin": test.admin, "Origin": test.origin, "X-Lan31": test.token, "Content-Type": "application/json"} {
 			rq.Header.Set(k, v)
 		}
+		rq.Header.Set("Referer", "https://nas.test/app/lan31/")
+		if strings.HasPrefix(test.origin, "http://") {
+			rq.Header.Set("Referer", "http://nas.test/app/lan31/")
+		}
+		rq.Header.Set("X-Lan31-CSRF", csrfToken("1000"))
 		res := httptest.NewRecorder()
 		a.ServeHTTP(res, rq)
 		if res.Code != test.want || strings.Contains(res.Body.String(), "secret-value") {
@@ -147,3 +152,29 @@ func TestSubscriptionSwap(t *testing.T) {
 }
 
 var _ http.Handler = (*panel)(nil)
+
+func TestWriteBehindGateway(t *testing.T) {
+	app := testPanel(t)
+	for _, tc := range []struct {
+		csrf, origin, site string
+		want               int
+	}{
+		{"", "https://nas.test:5667", "", 403},
+		{csrfToken("2000"), "https://nas.test:5667", "", 403},
+		{csrfToken("1000"), "https://nas.test:5667", "cross-site", 403},
+		{csrfToken("1000"), "null", "", 403},
+		{csrfToken("1000"), "https://nas.test:5667", "same-origin", 502},
+		{csrfToken("1000"), "", "", 502},
+	} {
+		rq := httptest.NewRequest("POST", "http://gateway.local/app/lan31/api/refresh", strings.NewReader("{}"))
+		rq = rq.WithContext(context.WithValue(rq.Context(), trusted{}, true))
+		for k, v := range map[string]string{"X-Trim-Userid": "1000", "X-Trim-Isadmin": "true", "X-Lan31-CSRF": tc.csrf, "Origin": tc.origin, "Sec-Fetch-Site": tc.site, "Referer": "https://nas.test:5667/app/lan31/", "X-Lan31": "1", "Content-Type": "application/json"} {
+			rq.Header.Set(k, v)
+		}
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, rq)
+		if res.Code != tc.want {
+			t.Errorf("Request through gateway got %d, want %d", res.Code, tc.want)
+		}
+	}
+}

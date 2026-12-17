@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -65,6 +69,14 @@ func main() {
 
 type trusted struct{}
 
+var csrfKey = []byte(rand.Text())
+
+func csrfToken(uid string) string {
+	mac := hmac.New(sha256.New, csrfKey)
+	mac.Write([]byte(uid))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; object-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -119,6 +131,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s, e := a.core.state()
 			if e == nil {
 				cfg.describe(s)
+				s["csrf"] = csrfToken(h.Get("X-Trim-Userid"))
 			}
 			data, err = s, e
 		case "/api/connections":
@@ -142,7 +155,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	typ, _, _ := mime.ParseMediaType(h.Get("Content-Type"))
 	origin, e := url.Parse(h.Get("Origin"))
-	if typ != "application/json" || e != nil || (origin.Scheme != "http" && origin.Scheme != "https") || origin.Host == "" || origin.User != nil || origin.Path != "" || !sameSite(r, origin) {
+	if typ != "application/json" || e != nil || !permittedWrite(h, origin) {
 		fail(403, "请从飞牛应用内提交操作")
 		return
 	}
@@ -211,15 +224,26 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	respond(200, map[string]bool{"ok": true})
 }
-func sameSite(r *http.Request, origin *url.URL) bool {
-	if strings.EqualFold(origin.Host, r.Host) {
+func permittedWrite(h http.Header, origin *url.URL) bool {
+	if !hmac.Equal([]byte(h.Get("X-Lan31-CSRF")), []byte(csrfToken(h.Get("X-Trim-Userid")))) {
+		return false
+	}
+	if site := h.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		return false
+	}
+	if h.Get("Origin") == "" {
 		return true
 	}
-	if fw := r.Header.Get("X-Forwarded-Host"); fw != "" && strings.EqualFold(origin.Host, fw) {
+	if (origin.Scheme != "https" && origin.Scheme != "http") || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+		return false
+	}
+	if h.Get("Referer") == "" {
 		return true
 	}
-	return false
+	ref, err := url.Parse(h.Get("Referer"))
+	return err == nil && ref.Scheme == origin.Scheme && strings.EqualFold(ref.Host, origin.Host)
 }
+
 func configStatus(err error) string {
 	switch {
 	case errors.Is(err, os.ErrNotExist):

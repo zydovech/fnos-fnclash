@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,6 +120,7 @@ func TestMihomoIntegration(t *testing.T) {
 		t.Fatalf("Unexpected state %v, error %v", state, err)
 	}
 	checkCoreJSON(t, state["usage"], `{"used":250,"total":4096,"expire":2147483647}`)
+	var auth struct{ CSRF string }
 	api := func(method, endpoint, body string, code int) {
 		t.Helper()
 		rq := httptest.NewRequest(method, "https://nas.test/app/lan31/api/"+endpoint, strings.NewReader(body))
@@ -127,9 +129,14 @@ func TestMihomoIntegration(t *testing.T) {
 		rq.Header.Set("X-Trim-Isadmin", "true")
 		rq.Header.Set("X-Lan31", "1")
 		rq.Header.Set("Content-Type", "application/json")
-		rq.Header.Set("Origin", "https://nas.test")
+		rq.Header.Set("Origin", "https://nas.test:5667")
+		rq.Header.Set("Referer", "https://nas.test:5667/app/lan31/")
+		rq.Header.Set("X-Lan31-CSRF", auth.CSRF)
 		res := httptest.NewRecorder()
 		app.ServeHTTP(res, rq)
+		if endpoint == "state" && (json.Unmarshal(res.Body.Bytes(), &auth) != nil || auth.CSRF == "") {
+			t.Fatal("Missing anti-forgery token")
+		}
 		if res.Code != code || strings.Contains(res.Body.String(), server.URL) {
 			t.Fatalf("Unexpected %s API response %d", endpoint, res.Code)
 		}
