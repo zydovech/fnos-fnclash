@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -31,23 +32,25 @@ func testCoreSocket(t *testing.T, handler http.HandlerFunc) *core {
 	return newCore(dir)
 }
 
-const testSelectors = `{"proxies":{
-    "IKUUU":{"type":"Selector","now":"新加坡","all":["新加坡","美国","日本"]},
+const testSelectors = `{"proxies":{"IKUUU":{"type":"Selector","now":"SG","all":["SG","US1","US2","JP","普通线路 / A?+ # %","missing","DIRECT","REJECT","alias"]}}}`
+
+const legacySelectors = `{"proxies":{
+    "IKUUU":{"type":"Selector","now":"新加坡","all":["新加坡","美国"]},
     "新加坡":{"type":"Selector","now":"SG","all":["SG","missing","DIRECT","REJECT","alias"]},
-    "美国":{"type":"Selector","now":"US1","all":["US1","US2"]},
-    "日本":{"type":"Selector","now":"JP","all":["JP"]}
+    "美国":{"type":"Selector","now":"US1","all":["US1","US2"]}
 }}`
 
 const testProvider = `{"proxies":[
     {"name":"SG","type":"Shadowsocks","password":"private"},
     {"name":"US1","type":"Trojan"},{"name":"US2","type":"Trojan"},{"name":"JP","type":"Vmess"},
+    {"name":"普通线路 / A?+ # %","type":"Socks5"},
     {"name":"DIRECT","type":"Vmess"},{"name":"REJECT","type":"Vmess"},{"name":"alias","type":"Direct"}
 ],"updatedAt":"2026-01-01T01:02:03Z","subscriptionInfo":{"Upload":8,"Download":20,"Total":200,"Expire":100}}`
 
 func TestCoreDashboardProjection(t *testing.T) {
 	data := map[string]string{
 		"/version": `{"version":"test"}`,
-		"/configs": `{"mode":"rule","secret":"private"}`,
+		"/configs": `{"mode":"rule","tun":{"enable":true},"secret":"private"}`,
 		"/connections": `{"downloadTotal":150,"uploadTotal":51,"memory":128,"connections":[
             {"metadata":{"network":"tcp","host":"example.org","sourceIP":"192.0.2.1","processPath":"private"},
              "start":"2026-01-01T01:02:03Z","upload":1,"download":2,"chains":["SG","IKUUU"],"rule":"Domain"},
@@ -70,10 +73,10 @@ func TestCoreDashboardProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkCoreJSON(t, state, `{
-        "version":"test","mode":"rule","region":"新加坡","download":150,"upload":51,"memory":128,"connections":2,
+        "version":"test","mode":"rule","tun":true,"selected":"SG","download":150,"upload":51,"memory":128,"connections":2,
         "updated":"2026-01-01T01:02:03Z","usage":{"used":28,"total":200,"expire":100},
-        "groups":[{"name":"新加坡","selected":"SG","nodes":[{"name":"SG","type":"Shadowsocks"}]},
-                  {"name":"美国","selected":"US1","nodes":[{"name":"US1","type":"Trojan"},{"name":"US2","type":"Trojan"}]}]}`)
+        "nodes":[{"name":"SG","type":"Shadowsocks"},{"name":"US1","type":"Trojan"},{"name":"US2","type":"Trojan"},
+                 {"name":"JP","type":"Vmess"},{"name":"普通线路 / A?+ # %","type":"Socks5"}]}`)
 	flows, err := client.connections()
 	if err != nil {
 		t.Fatal(err)
@@ -109,32 +112,40 @@ func checkCoreJSON(t *testing.T, data any, expected string) {
 
 func TestCoreSelection(t *testing.T) {
 	for _, tt := range []struct {
-		name, region, node string
-		selectors          string
-		failParent         bool
-		expected           []string
-		success            bool
+		name, node, selectors, fail string
+		expected                    []string
+		success                     bool
 	}{
-		{"node before region", "美国", "US2", testSelectors, false, []string{"美国 US2", "IKUUU 美国"}, true},
-		{"reuse selected node", "美国", "", testSelectors, false, []string{"IKUUU 美国"}, true},
-		{"restore on failed activation", "美国", "US2", testSelectors, true, []string{"美国 US2", "IKUUU 美国", "美国 US1"}, false},
-		{"forbidden region", "日本", "JP", testSelectors, false, nil, false},
-		{"cross region", "新加坡", "US1", testSelectors, false, nil, false},
-		{"reject", "新加坡", "REJECT", testSelectors, false, nil, false},
-		{"direct", "新加坡", "DIRECT", testSelectors, false, nil, false},
-		{"direct alias", "新加坡", "alias", testSelectors, false, nil, false},
-		{"missing provider member", "新加坡", "missing", testSelectors, false, nil, false},
-		{"unlisted selector", "美国", "US1", strings.Replace(testSelectors, `"美国",`, "", 1), false, nil, false},
-		{"empty group", "美国", "", strings.Replace(testSelectors, `["US1","US2"]`, `["REJECT"]`, 1), false, nil, false},
-		{"automatic selector", "美国", "US1", strings.ReplaceAll(testSelectors, "Selector", "URLTest"), false, nil, false},
+		{"other region", "JP", testSelectors, "", []string{"IKUUU JP"}, true},
+		{"unlabelled proxy", "普通线路 / A?+ # %", testSelectors, "", []string{"IKUUU 普通线路 / A?+ # %"}, true},
+		{"unchanged", "SG", testSelectors, "", nil, true},
+		{"no silent success", "JP", testSelectors, "ignore", []string{"IKUUU JP", "IKUUU SG"}, false},
+		{"legacy activation", "US2", legacySelectors, "", []string{"美国 US2", "IKUUU 美国"}, true},
+		{"legacy child selected", "US1", legacySelectors, "", []string{"IKUUU 美国"}, true},
+		{"legacy rollback", "US2", legacySelectors, "parent", []string{"美国 US2", "IKUUU 美国", "美国 US1"}, false},
+		{"not in current selector", "JP", legacySelectors, "", nil, false},
+		{"empty", "", testSelectors, "", nil, false},
+		{"reject", "REJECT", testSelectors, "", nil, false},
+		{"direct", "DIRECT", testSelectors, "", nil, false},
+		{"direct alias", "alias", testSelectors, "", nil, false},
+		{"missing provider member", "missing", testSelectors, "", nil, false},
+		{"automatic selector", "US1", strings.ReplaceAll(testSelectors, "Selector", "URLTest"), "", nil, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var writes []string
 			var mu sync.Mutex
+			var state struct {
+				Proxies map[string]coreSelector `json:"proxies"`
+			}
+			if err := json.Unmarshal([]byte(tt.selectors), &state); err != nil {
+				t.Fatal(err)
+			}
 			client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
 				switch {
 				case r.Method == "GET" && r.URL.Path == "/proxies":
-					io.WriteString(w, tt.selectors)
+					json.NewEncoder(w).Encode(state)
 				case r.Method == "GET" && r.URL.Path == "/providers/proxies/subscription":
 					io.WriteString(w, testProvider)
 				case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/proxies/"):
@@ -143,12 +154,15 @@ func TestCoreSelection(t *testing.T) {
 						t.Error(err)
 					}
 					group := strings.TrimPrefix(r.URL.Path, "/proxies/")
-					mu.Lock()
 					writes = append(writes, group+" "+body.Name)
-					mu.Unlock()
-					if tt.failParent && group == "IKUUU" {
+					if tt.fail == "parent" && group == "IKUUU" {
 						w.WriteHeader(400)
 						return
+					}
+					if tt.fail != "ignore" {
+						selector := state.Proxies[group]
+						selector.Now = body.Name
+						state.Proxies[group] = selector
 					}
 					w.WriteHeader(204)
 				default:
@@ -156,11 +170,87 @@ func TestCoreSelection(t *testing.T) {
 					w.WriteHeader(404)
 				}
 			})
-			err := client.selectNode(tt.region, tt.node)
+			err := client.selectNode(tt.node)
 			mu.Lock()
 			defer mu.Unlock()
 			if (err == nil) != tt.success || !slices.Equal(writes, tt.expected) {
 				t.Fatalf("Unexpected result %v, writes %v", err, writes)
+			}
+		})
+	}
+}
+
+func TestCoreMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name, selectors, selected string
+		flat                      bool
+	}{
+		{"flat", testSelectors, "SG", true},
+		{"filtered", strings.Replace(testSelectors, `"JP",`, "", 1), "SG", false},
+		{"legacy", legacySelectors, "SG", false},
+		{"empty", `{"proxies":{"IKUUU":{"type":"Selector","now":"REJECT","all":["REJECT"]}}}`, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.RequestURI {
+				case "/proxies":
+					io.WriteString(w, tc.selectors)
+				case "/providers/proxies/subscription":
+					io.WriteString(w, testProvider)
+				default:
+					t.Errorf("Unexpected request %s", r.RequestURI)
+				}
+			})
+			flat, err := client.groupsFlat()
+			if err != nil || flat != tc.flat {
+				t.Fatalf("Unexpected migration check %t, error %v", flat, err)
+			}
+			selected, _, _, err := client.selections()
+			if err != nil || selected != tc.selected {
+				t.Fatalf("Unexpected active proxy %q, error %v", selected, err)
+			}
+		})
+	}
+}
+
+func TestCoreManualDelay(t *testing.T) {
+	for _, name := range []string{"普通线路 / A?+ # %", "%2F", "..", "a%20b", "text/../../x?url=malicious", "無地區", "DIRECT"} {
+		t.Run(name, func(t *testing.T) {
+			client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" {
+					t.Errorf("Unexpected method %s", r.Method)
+				}
+				switch r.URL.Path {
+				case "/proxies":
+					json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]coreSelector{"IKUUU": {Type: "Selector", All: []string{name}}}})
+				case "/providers/proxies/subscription":
+					json.NewEncoder(w).Encode(coreProvider{Proxies: []coreNode{{Name: name, Type: "Shadowsocks"}}})
+				default:
+					path := r.URL.RawPath
+					if path == "" {
+						path = r.URL.Path
+					}
+					segments := strings.Split(path, "/")
+					if len(segments) != 6 || strings.Join(segments[:4], "/") != "/providers/proxies/subscription" || segments[5] != "healthcheck" {
+						t.Errorf("Unexpected path %s", path)
+						return
+					}
+					got, err := url.PathUnescape(segments[4])
+					if err != nil || got != name || name == "DIRECT" || r.URL.RawQuery != "url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000" {
+						t.Errorf("Unexpected request %s", r.RequestURI)
+					}
+					io.WriteString(w, `{"delay":123}`)
+				}
+			})
+			d, err := client.delay(name)
+			if name == "DIRECT" {
+				if err == nil {
+					t.Fatal("A built-in policy was tested")
+				}
+				return
+			}
+			if err != nil || d != 123 {
+				t.Fatalf("Unexpected delay %d, error %v", d, err)
 			}
 		})
 	}
@@ -209,5 +299,71 @@ func TestCoreRejectsMalformedLargeAndSensitiveResponses(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "private") {
 			t.Fatalf("Unexpected error %v", err)
 		}
+	}
+}
+
+func TestCoreMode(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, initial                         string
+		available, changeGroup, changeMode, success bool
+		expected                                    []string
+	}{
+		{"rule", "rule", "DIRECT", false, false, true, true, []string{"PATCH rule"}},
+		{"direct", "direct", "DIRECT", false, false, true, true, []string{"PATCH direct"}},
+		{"unsupported", "random", "DIRECT", true, true, true, false, nil},
+		{"global", "global", "DIRECT", true, true, true, true, []string{"PUT IKUUU", "PATCH global"}},
+		{"global already wired", "global", "IKUUU", true, false, true, true, []string{"PATCH global"}},
+		{"unavailable group", "global", "DIRECT", false, false, true, false, nil},
+		{"silent selector failure", "global", "DIRECT", true, false, true, false, []string{"PUT IKUUU"}},
+		{"silent mode failure", "direct", "DIRECT", true, false, false, false, []string{"PATCH direct"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var writes []string
+			selected := tc.initial
+			mode := "rule"
+			client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.Method + " " + r.RequestURI {
+				case "GET /proxies/GLOBAL":
+					groups := []string{"DIRECT"}
+					if tc.available {
+						groups = append(groups, "IKUUU")
+					}
+					json.NewEncoder(w).Encode(coreSelector{Type: "Selector", Now: selected, All: groups})
+				case "PUT /proxies/GLOBAL":
+					var body struct{ Name string }
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					if tc.changeGroup {
+						selected = body.Name
+					}
+					writes = append(writes, "PUT "+body.Name)
+					w.WriteHeader(204)
+				case "PATCH /configs":
+					var body map[string]string
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body) != 1 {
+						t.Error("Unexpected patch body")
+					}
+					if tc.changeMode {
+						mode = body["mode"]
+					}
+					writes = append(writes, "PATCH "+body["mode"])
+					w.WriteHeader(204)
+				case "GET /configs":
+					json.NewEncoder(w).Encode(map[string]string{"mode": mode})
+				default:
+					t.Errorf("Unexpected request %s %s", r.Method, r.RequestURI)
+				}
+			})
+			err := client.setMode(tc.mode)
+			mu.Lock()
+			defer mu.Unlock()
+			if (err == nil) != tc.success || !slices.Equal(writes, tc.expected) {
+				t.Fatalf("Unexpected mode result %v and writes %v", err, writes)
+			}
+		})
 	}
 }

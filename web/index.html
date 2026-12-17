@@ -6,16 +6,16 @@
   <meta name="color-scheme" content="light dark">
   <title>旁路由</title>
   <link rel="stylesheet" href="/app/lan31/style.css">
+  <script src="/app/lan31/nacl.min.js" defer></script>
+  <script src="/app/lan31/seal.js" defer></script>
   <script src="/app/lan31/app.js" defer></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
-  <symbol id="overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/></symbol>
+  <symbol id="overview" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="2" y="2" width="9" height="11" rx="3"/><rect x="13" y="2" width="9" height="8" rx="3"/><rect x="2" y="15" width="9" height="7" rx="3"/><rect x="13" y="12" width="9" height="10" rx="3"/></symbol>
   <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.1" ry="9.5"/><path d="M2.5 12h19"/></symbol>
   <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h4l3-9 5.5 18 3-9H22"/></symbol>
   <symbol id="layers" viewBox="0 0 24 24"><path d="M2.5 7 12 2.5 21.5 7 12 11.5zM2.5 12l9.5 4.5 9.5-4.5M2.5 17l9.5 4.5 9.5-4.5"/></symbol>
-  <symbol id="fork" viewBox="0 0 24 24"><path d="M5 21v-4q0-5 5-5h4q5 0 5-5V3m-4 4 4-4 4 4M5 17V3M1 7l4-4 4 4"/></symbol>
-  <symbol id="server" viewBox="0 0 24 24"><rect x="2" y="13" width="20" height="7" rx="2"/><path d="M6 13V4m12 9V4M6 16.5h.2m3.4 0h.2m4.2 0h4"/></symbol>
   <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14a9.3 9.3 0 0 1-11-11 9.2 9.2 0 1 0 11 11Z"/></symbol>
   <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></symbol>
   <symbol id="sync" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5m-4 5a8 8 0 0 0 14 4l3-3m0 5v-5h-5"/></symbol>
@@ -29,159 +29,176 @@
   <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
   <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
   <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><path d="M12 21V11L3 3m0 6V3h6m3 8 9-8m-6 0h6v6"/></symbol>
+  <symbol id="document" viewBox="0 0 24 24"><path d="M5 2h9l6 6v12q0 2-2 2H6q-2 0-2-2V4q0-2 1-2zm8 1v6h6M8 13h8m-8 4h6"/></symbol>
+  <symbol id="live" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.5"/><circle cx="4.5" cy="19" r="2.5"/><circle cx="19.5" cy="19" r="2.5"/><path d="M6 16.5 11 7m2 0 5 9.5M7 19h10"/></symbol>
+  <symbol id="tool-icon" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 7V4q0-1 1-1h6q1 0 1 1v3M2 12h20m-11 0v2h2v-2"/></symbol>
+  <symbol id="sidebar" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M11 4v16M5.5 8h2.7M5.5 11h2.7M5.5 14h2.7"/></symbol>
+  <symbol id="health" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="5"/><path d="M6 12h3l2-5 3 10 1-5h3"/></symbol>
+  <symbol id="rows" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="M8 3v18m-6-6h20M2 9h20"/></symbol>
+  <symbol id="direct" viewBox="0 0 24 24"><path d="M2 10a10 10 0 1 1 0 4"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="local" viewBox="0 0 24 24"><path d="M13 4H4q-2 0-2 2v9q0 2 2 2h8M1 21h10"/><rect x="15" y="9" width="7" height="13" rx="2"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><path d="M5 16H4q-2 0-2-2V4q0-2 2-2h10q2 0 2 2v1"/><rect x="8" y="8" width="14" height="14" rx="3"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22C4 17 3 10 3 5l9-3 9 3q0 10-9 17ZM8 11l3 3 5-5"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 1v3m4-3v3m4-3v3M8 20v3m4-3v3m4-3v3M1 8h3m-3 4h3m-3 4h3M20 8h3m-3 4h3m-3 4h3"/></symbol>
+  <symbol id="speed" viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0H3Zm9-4 5-6M7 10l1 1m4-4v1"/><circle cx="12" cy="14" r="1"/></symbol>
+  <symbol id="switch" viewBox="0 0 24 24"><path d="M3 8h18l-5-5m5 13H3l5 5"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="decoration" viewBox="0 0 100 100" fill="currentColor" stroke="none">
+    <path d="M41 5Q50-2 59 5Q63 8 69 8Q80 8 84 19Q86 24 91 28Q100 34 98 45Q96 50 97 56Q99 68 90 74Q85 76 82 83Q77 93 66 93Q61 92 57 95Q49 101 40 95Q36 92 30 92Q19 92 15 80Q13 75 8 72Q0 66 2 56Q4 50 2 44Q0 34 9 27Q14 24 16 19Q20 8 31 8Q37 8 41 5Z"/>
+  </symbol>
 </svg>
-
 <aside>
-  <div class="brand"><span class="tile"><svg aria-hidden="true" viewBox="0 0 256 256" stroke="none">
-  <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2=".65" y2="1">
-      <stop stop-color="#18AC99"/><stop offset="1" stop-color="#005355"/>
-    </linearGradient>
-    <linearGradient id="fold" x1=".3" y1=".2" x2=".8" y2="1">
-      <stop stop-color="#02A897"/><stop offset="1" stop-color="#94FFDF"/>
-    </linearGradient>
-    <linearGradient id="wing" x1=".1" y1=".1" x2=".5" y2="1">
-      <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#D9FFF1"/>
-    </linearGradient>
-  </defs>
-  <rect x="4" y="4" width="248" height="248" rx="62" fill="url(#sky)"/>
-  <rect x="5" y="5" width="246" height="246" rx="61" fill="none" stroke="#FFF" stroke-opacity=".2" stroke-width="2"/>
-  <path d="M80 139 99 185Q101 190 105 184L132 151 195 72Z" fill="url(#fold)"/>
-  <path d="M103 185 118 143 134 155 106 184Q104 186 103 185Z" fill="#38CAB7"/>
-  <path d="M44 102 Q39 96 48 96L136 97L202 53Q215 44 210 60L167 187Q163 196 156 190L115 148L181 79L85 138Z" fill="url(#wing)"/>
-  <path d="M54 171 68 157M63 202 82 183" stroke="#6EF8D4" stroke-width="11" stroke-linecap="round"/>
-  </svg></span>旁路由</div>
+  <button id="collapse" class="icon" aria-label="收起侧栏" title="收起侧栏"><svg><use href="#sidebar"/></svg></button>
   <nav aria-label="主导航">
-    <button data-page="home" aria-current="page"><svg><use href="#overview"/></svg>概览</button>
-    <button data-page="nodes"><svg><use href="#globe"/></svg>节点</button>
-    <button data-page="flows"><svg><use href="#pulse"/></svg>连接</button>
-    <button data-page="profiles"><svg><use href="#layers"/></svg>订阅</button>
-    <button data-page="rules"><svg><use href="#fork"/></svg>规则</button>
+    <button data-page="home" aria-current="page"><svg><use href="#overview"/></svg><span>仪表盘</span></button>
+    <button data-page="nodes"><svg><use href="#globe"/></svg><span>代理</span></button>
+    <button data-page="profiles"><svg><use href="#document"/></svg><span>配置</span></button>
+    <button data-page="flows"><svg><use href="#live"/></svg><span>实时连接</span></button>
+    <button data-page="tools"><svg><use href="#tool-icon"/></svg><span>工具</span></button>
   </nav>
-  <div class="device"><svg><use href="#server"/></svg><div><strong>192.168.31.2</strong><small id="version">Mihomo</small></div></div>
 </aside>
-
 <main>
   <header>
-    <h1 id="title">概览</h1>
-    <span id="status" role="status">连接中</span>
-    <button class="icon" id="retry" aria-label="刷新面板" title="刷新面板"><svg><use href="#sync"/></svg></button>
-    <button class="icon" id="theme" aria-label="切换外观"><svg><use href="#moon"/></svg></button>
+    <button data-page="tools" class="icon" id="back-tools" aria-label="返回工具" hidden><svg><use href="#back"/></svg></button>
+    <h1 id="title">仪表盘</h1>
+    <button id="retry" class="round" title="刷新面板" aria-label="刷新面板"><svg><use href="#sync"/></svg></button>
+    <button id="add-profile" class="round" aria-label="添加配置" title="添加配置" data-write disabled hidden><svg><use href="#add"/></svg></button>
   </header>
   <div class="notice" id="error" role="alert" hidden><span></span><button class="text">重试</button></div>
+  <div class="notice" id="migration" hidden><span>当前配置仍按地区筛选，迁移后可手动选择全部节点。</span><button class="primary" id="migrate">启用全部节点</button></div>
   <noscript>请启用 JavaScript 后重新打开旁路由。</noscript>
   <div id="home" class="page">
-    <section id="route" aria-label="海外出口">
-      <svg class="city" viewBox="0 0 440 170" aria-hidden="true">
-        <defs>
-          <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".3" stop-color="white"/></linearGradient>
-          <linearGradient id="glass" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".24"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>
-          <mask id="horizon"><rect width="440" height="170" fill="url(#fade)"/></mask>
-          <path id="tower" d="M0 0h31q-10 43 3 86H16L8 19Q8 46-3 86h-11Q0 49 0 0Z"/>
-          <path id="bridge" d="M0 0v110m6 0V0m-7 0h8m23 0v110m6 0V0m-7 0h8M6 5h24M6 11h24M6 28h24M6 34h24M6 49h24M6 55h24M6 72h24M6 78h24M6 94h24M6 100h24M-4 110h44"/>
-        </defs>
-        <g mask="url(#horizon)" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">
-          <circle cx="312" cy="86" r="64" fill="currentColor" opacity=".09" stroke="none"/>
-          <g opacity=".44">
-            <path d="M0 148h441M56 155h48m-13 6h65m-28-5h96m-27 7h57m-9-10h80m-18 7h43m16-5h85m-104 11h29"/>
-            <path d="M48 146v-26h15v-17h11v-9h6V81h4v13h6v19h8V89h16v12h12v45m230 0v-44h14V81h5v-8h6v8h5v13h8v-30h16v50h8V87h12v-8h4v9h6v59" fill="url(#glass)"/>
-            <path d="M86 59h28q3-9 11-6 6-13 18-2 11-4 14 8h16m171-15h17q5-11 11-5 11-16 19 4h34"/>
-          </g>
-          <g id="singapore" stroke-width="1.3">
-            <g fill="url(#glass)" transform="translate(182 52)">
-              <use href="#tower"/><use href="#tower" x="49"/><use href="#tower" x="98"/>
-              <path d="M-24-8H97q32-2 61-11-1 12-17 19H-10q-9-1-14-8Z"/>
-              <path d="M-14 86h153v9H-14zm15-94v-6h13v6m42 0v-8h11v8m33-1v-4h15v3"/>
-            </g>
-            <path opacity=".48" d="m201 55 4 80m42-80 6 80m43-80 4 80M180 142h125"/>
-            <g transform="translate(121 138)">
-              <circle cy="-32" r="32"/><circle cy="-32" r="29"/>
-              <path d="M0-64V0m-32-32h64m-55-23 46 46m0-46-46 46m7 18L0-32 16 7" opacity=".65"/>
-            </g>
-            <g transform="translate(348 145)" fill="url(#glass)">
-              <path d="M-9 0q-22-4-28-27 13 0 24 7l-10-22Q-4-36 0-23q8-12 26-16l-7 19q12-7 21-7Q29-3 10 0Z"/>
-              <path d="M-13-20-4-2M0-23 4-2m15-18L9-2"/>
-            </g>
-          </g>
-          <g id="america" stroke-width="1.35" visibility="hidden">
-            <path d="M10 127 170 102 308 85 440 67m-430 64 160-21 138-15 132-18"/>
-            <path d="M0 116Q94 125 166 58q88 79 144-27 76 58 130-27M0 119Q110 122 192 58q90 64 154-27 65 46 98-30"/>
-            <path opacity=".63" d="M98 103v10m14-17v16m14-25v22m14-32v30m14-39v37m52-20v12m12-7v6m12-4v3m38-6v1m11-13v11m11-24v23m10-40v39M362 41v36m14-30v28m14-25v23m14-27v26m14-35v33"/>
-            <use href="#bridge" transform="translate(165 58) scale(.75 .8)"/>
-            <use href="#bridge" transform="translate(310 31) scale(1 1.04)"/>
-            <path d="M209 138h57l-12 7h-35zm13 0v-7h25v7m-18-7v-4h6v4m130 16h38l5-5h-17v-18l-14 17h14"/>
-          </g>
-        </g>
+    <section class="surface status-card">
+      <svg class="wave" viewBox="0 0 114 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M9 0Q12 9 5 16Q-3 26 5 37Q11 44 9 54Q8 67 21 72Q28 74 31 84Q35 99 50 96Q57 94 63 100H114V0Z"/>
       </svg>
-      <div class="route-content">
-        <h2>海外出口</h2>
-        <div class="regions" role="group" aria-label="手动选择地区">
-          <button data-region="新加坡" disabled><svg><use href="#check"/></svg>新加坡</button>
-          <button data-region="美国" disabled><svg><use href="#check"/></svg>美国</button>
-        </div>
-        <button class="current" data-page="nodes"><span id="selected">查看可用节点</span><svg><use href="#next"/></svg></button>
+      <h2><svg><use href="#health"/></svg>状态<span id="status" role="status">连接中</span></h2>
+      <button data-page="nodes" class="gateway" title="选择代理节点">
+        <span id="monogram"><svg><use href="#globe"/></svg></span>
+        <span class="identity">
+          <strong id="selected">正在连接</strong>
+          <span class="tags"><span id="node-type">Mihomo</span><span id="node-choice">手动选择</span></span>
+        </span>
+      </button>
+      <div class="run-info">
+        <div><small>面板运行时间</small><b id="uptime">–</b></div>
+        <div><small>内核版本</small><b id="version">Mihomo</b></div>
       </div>
+      <button data-page="nodes" id="pick" aria-label="切换代理节点" title="切换代理节点">
+        <svg><use href="#decoration"/></svg><svg><use href="#switch"/></svg>
+      </button>
     </section>
-
     <section class="surface traffic">
-      <div class="line"><h2>实时流量</h2><button data-page="flows" class="text">活跃连接 <b id="count">–</b><svg><use href="#next"/></svg></button></div>
-      <div class="stats">
-        <div class="download"><span><svg><use href="#down"/></svg>下载</span><strong id="download">–</strong><small id="total-download">累计 –</small></div>
-        <div class="upload"><span><svg><use href="#up"/></svg>上传</span><strong id="upload">–</strong><small id="total-upload">累计 –</small></div>
+      <h2><svg><use href="#speed"/></svg>网络速度</h2>
+      <div class="surface upload speed">
+        <h3><svg><use href="#up"/></svg>上传<small id="peak-upload"></small></h3>
+        <strong id="upload">–</strong>
+        <span id="total-upload">累计 –</span>
+        <svg class="curve" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label="上传速度趋势"><path id="area-upload"/><path id="line-upload"/></svg>
       </div>
-      <div class="plot">
-        <svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="最近一分钟的下载和上传速度">
-          <defs>
-            <linearGradient id="d-fill" class="download" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".23"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient>
-            <linearGradient id="u-fill" class="upload" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".17"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient>
-          </defs>
-          <path class="grid" d="M0 1h600M0 60h600M0 119h600"/>
-          <path id="area-download" fill="url(#d-fill)"/><path id="area-upload" fill="url(#u-fill)"/>
-          <path class="download curve" id="line-download"/><path class="upload curve" id="line-upload"/>
-        </svg>
-        <span id="sampling">等待流量数据</span>
-        <small id="peak"></small>
+      <div class="surface download speed">
+        <h3><svg><use href="#down"/></svg>下载<small id="peak-download"></small></h3>
+        <strong id="download">–</strong>
+        <span id="total-download">累计 –</span>
+        <svg class="curve" viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label="下载速度趋势"><path id="area-download"/><path id="line-download"/></svg>
       </div>
-      <div class="axis"><span>60 秒前</span><span>30 秒前</span><span>现在</span></div>
     </section>
-    <section class="shortcuts">
-      <button class="surface" data-page="profiles">
-        <svg><use href="#layers"/></svg><span><strong id="plan">订阅</strong><small id="updated">管理订阅</small></span><svg><use href="#next"/></svg>
-      </button>
-      <button class="surface" data-page="rules">
-        <svg><use href="#fork"/></svg><span><strong id="mode">分流规则</strong><small id="policy">国内和未知地址直连</small></span><svg><use href="#next"/></svg>
-      </button>
+    <section class="surface mode">
+      <h2><svg><use href="#split"/></svg>出站模式</h2>
+      <div class="segmented" role="group" aria-label="出站模式">
+        <button data-mode="rule" data-write disabled><svg><use href="#rows"/></svg>规则</button>
+        <button data-mode="global" data-write disabled><svg><use href="#globe"/></svg>全局</button>
+        <button data-mode="direct" data-write disabled><svg><use href="#direct"/></svg>直连</button>
+      </div>
+    </section>
+    <button class="surface shortcut" data-page="flows">实时连接<span id="count">–</span><svg><use href="#next"/></svg></button>
+    <button class="surface shortcut" data-page="rules">自定义规则<span id="custom-count">–</span><svg><use href="#next"/></svg></button>
+    <section class="surface local info">
+      <h2><svg><use href="#local"/></svg>内网 IP<button class="icon end" id="copy-ip" title="复制内网 IP" aria-label="复制内网 IP"><svg><use href="#copy"/></svg></button></h2>
+      <strong id="ip">192.168.31.2</strong>
+      <div class="strip"><div><b>局域网 DNS</b><small>192.168.31.2</small></div><svg><use href="#local"/></svg></div>
+    </section>
+    <section class="surface info profile-summary">
+      <h2><svg><use href="#document"/></svg>配置
+        <button class="icon end" id="quick-refresh" data-write disabled title="更新当前配置" aria-label="更新当前配置"><svg><use href="#sync"/></svg></button>
+        <button class="icon" data-page="profiles" aria-label="管理配置"><svg><use href="#next"/></svg></button>
+      </h2>
+      <button data-page="profiles" id="plan"></button>
+    </section>
+    <section class="surface info health">
+      <h2><svg><use href="#shield"/></svg>服务状态<button data-page="tools" class="icon end" aria-label="打开工具"><svg><use href="#next"/></svg></button></h2>
+      <div class="strip"><svg><use href="#health"/></svg>Mihomo<span id="core-status">–</span></div>
+      <div class="strip"><svg><use href="#shield"/></svg>TUN<span id="tun">–</span></div>
+    </section>
+    <section class="surface memory info">
+      <h2><svg><use href="#chip"/></svg>内存信息</h2>
+      <strong id="memory">–</strong>
+      <progress id="memory-bar" max="1" value="0" aria-label="相对于本次查看期间内存峰值的当前占用"></progress>
+      <div class="metric">内核 <b id="core-memory">–</b></div>
+      <div class="metric">本次峰值 <b id="peak-memory">–</b></div>
+    </section>
+    <section class="surface preview">
+      <div class="segmented" role="group" aria-label="按出站方式筛选连接">
+        <button data-out="all" aria-pressed="true">实时连接</button>
+        <button data-out="direct">直连</button>
+        <button data-out="proxy">代理</button>
+        <button data-page="flows" class="icon" aria-label="查看所有连接"><svg><use href="#next"/></svg></button>
+      </div>
+      <div class="table" id="preview-table"></div>
+    </section>
+    <section class="surface proxies">
+      <button class="heading" data-page="nodes"><svg><use href="#layers"/></svg>代理节点<span class="chip" id="node-count">–</span><svg class="end"><use href="#next"/></svg></button>
+      <div class="mini-list" id="mini-nodes"></div>
     </section>
   </div>
 
-  <div id="nodes" class="page" hidden>
-    <p class="hint">点击节点即可切换海外出口。仅手动选择，自动测速已关闭。</p>
-    <div id="groups" class="stack"></div>
-    <small id="core"></small>
+  <div id="nodes" class="page stack" hidden>
+    <div class="line"><label class="search"><svg><use href="#find"/></svg><input id="node-filter" type="search" aria-label="搜索节点" placeholder="搜索节点名称或协议"></label><small id="node-stats"></small></div>
+    <section class="surface">
+      <div class="line"><h2><svg><use href="#layers"/></svg>代理节点</h2><button class="soft" data-page="profiles"><span id="active-profile">配置</span><svg><use href="#next"/></svg></button></div>
+      <p class="hint" id="node-hint">点击名称切换节点，点击右侧图标单独测试延迟。</p>
+      <div id="groups" class="node-list"></div>
+    </section>
   </div>
-  <div id="flows" class="page" hidden>
+  <div id="profiles" class="page stack" hidden>
+    <div class="line"><p class="hint">当前配置每 6 小时更新一次，切换配置需要手动确认。</p><button class="soft" id="refresh" data-write disabled><svg><use href="#sync"/></svg>更新当前</button></div>
+    <div id="slots" class="stack"></div>
+    <button class="primary" id="new-profile" data-write disabled><svg><use href="#add"/></svg>添加配置</button>
+  </div>
+  <div id="flows" class="page stack" hidden>
     <div class="line">
       <label class="search"><svg><use href="#find"/></svg><input id="flow-filter" type="search" aria-label="筛选连接" placeholder="搜索目标、来源或节点"></label>
       <button class="soft" id="pause"><svg><use href="#pause-icon"/></svg>暂停</button>
     </div>
     <div class="surface">
-      <div class="line"><h2>当前连接</h2><small id="flow-stats"></small></div>
-      <div id="flow-list"></div>
+      <div class="line"><h2><svg><use href="#live"/></svg>实时连接</h2><small id="flow-stats"></small></div>
+      <div class="table" id="flow-list"></div>
     </div>
   </div>
-  <div id="profiles" class="page" hidden>
-    <div class="line"><p class="hint">使用中的订阅每 6 小时更新一次。</p><button class="soft" id="refresh" disabled><svg><use href="#sync"/></svg>立即更新</button></div>
-    <div class="stack" id="slots"></div>
-    <p class="hint">仅显示订阅域名，完整链接保存在飞牛上。备用订阅需手动切换。</p>
-  </div>
-  <div id="rules" class="page" hidden>
+  <div id="tools" class="page stack" hidden>
     <section class="surface">
-      <div class="line"><h2>自定义规则</h2><button id="create" class="soft" disabled><svg><use href="#add"/></svg>添加规则</button></div>
+      <button data-page="rules" class="tool"><svg><use href="#split"/></svg>分流规则<small id="tools-rules"></small><svg><use href="#next"/></svg></button>
+      <button data-page="flows" class="tool"><svg><use href="#live"/></svg>实时连接<small id="tools-flows"></small><svg><use href="#next"/></svg></button>
+      <button class="tool" id="theme"><svg><use href="#moon"/></svg>深色模式<small></small><span class="toggle"></span></button>
+    </section>
+    <section class="surface">
+      <h2><svg><use href="#health"/></svg>本地服务</h2>
+      <div class="pair">旁路由地址<b>192.168.31.2</b></div>
+      <div class="pair">内核版本<b id="tools-core">–</b></div>
+      <div class="pair">TUN<b id="tools-tun">–</b></div>
+      <div class="pair">出站模式<b id="tools-mode">–</b></div>
+      <p class="hint">模式切换只在当前运行期间生效。重载配置后恢复规则模式。</p>
+    </section>
+  </div>
+  <div id="rules" class="page stack" hidden>
+    <section class="surface">
+      <div class="line"><h2>自定义规则</h2><button id="create" class="soft" data-write disabled><svg><use href="#add"/></svg>添加规则</button></div>
       <p class="hint">按域名及其子域名匹配，局域网和国内直连规则优先。</p>
       <div id="custom"></div>
     </section>
     <section class="surface">
-      <div class="line"><h2>生效规则</h2><small id="rule-stats"></small></div>
+      <div class="line"><h2>分流规则</h2><small id="rule-stats"></small></div>
       <label class="search"><svg><use href="#find"/></svg><input id="rule-filter" type="search" placeholder="搜索规则、目标或策略" aria-label="筛选规则"></label>
       <div id="rule-list"></div>
     </section>
@@ -191,7 +208,9 @@
   <form method="dialog" autocomplete="off">
     <h2 id="caption"></h2>
     <div id="subscription-form" hidden>
-      <label>订阅链接<input type="password" id="url" autocomplete="new-password" inputmode="url" spellcheck="false" placeholder="https://"></label>
+      <label>配置名称<input type="text" id="profile-name" placeholder="可选" autocomplete="off" spellcheck="false" maxlength="80"></label>
+      <label>订阅链接<input type="password" id="url" autocomplete="new-password" inputmode="url" spellcheck="false" autocapitalize="none" placeholder="https://"></label>
+      <p class="hint">请填写可信的公网 HTTPS 链接。链接会在浏览器加密后提交，建议优先通过 HTTPS 登录飞牛。</p>
     </div>
     <div id="rule-form" hidden>
       <label>域名<input type="text" id="domain" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="example.org" maxlength="253"></label>

@@ -1,0 +1,221 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
+)
+
+type subscription struct{ ID, Action, Name, Sealed string }
+
+type profile struct {
+	ID       string `yaml:"id"`
+	Name     string `yaml:"name"`
+	URL      string `yaml:"url"`
+	Path     string `yaml:"path"`
+	Selected string `yaml:"selected,omitempty"`
+}
+
+type panelSettings struct {
+	Active    string     `yaml:"active"`
+	Profiles  []profile  `yaml:"profiles"`
+	Overrides []override `yaml:"overrides"`
+	OtherURL  string     `yaml:"other-url,omitempty"`
+	OtherPath string     `yaml:"other-path,omitempty"`
+}
+
+func (cfg *config) find(id string) *profile {
+	for i := range cfg.Control.Profiles {
+		if cfg.Control.Profiles[i].ID == id {
+			return &cfg.Control.Profiles[i]
+		}
+	}
+	return nil
+}
+
+func sourceName(raw, path string) string {
+	if strings.HasSuffix(path, "/ikuuu-online.yaml") {
+		return "iKuuu"
+	}
+	return hostName(raw)
+}
+
+func (cfg *config) initProfiles() error {
+	m := &cfg.Control
+	p := cfg.Providers["subscription"]
+	if len(m.Profiles) == 0 {
+		if m.Active != "" && m.Active != "primary" && m.Active != "backup" {
+			return errFormat
+		}
+		active := profile{ID: "p0", Name: sourceName(p.URL, p.Path), URL: p.URL, Path: p.Path}
+		inactive := profile{ID: "p1", Name: sourceName(m.OtherURL, m.OtherPath), URL: m.OtherURL, Path: m.OtherPath}
+		if m.Active == "backup" {
+			active.ID, inactive.ID = "p1", "p0"
+		}
+		m.Active = active.ID
+		m.Profiles = []profile{active}
+		if inactive.URL != "" {
+			m.Profiles = append(m.Profiles, inactive)
+			if m.Active == "p1" {
+				slices.Reverse(m.Profiles)
+			}
+		}
+		m.OtherURL, m.OtherPath = "", ""
+		cfg.legacy = true
+	}
+	seen := map[string]bool{}
+	for _, item := range m.Profiles {
+		if item.ID == "" || seen[item.ID] || item.URL == "" || item.Path == "" {
+			return errFormat
+		}
+		seen[item.ID] = true
+	}
+	active := cfg.find(m.Active)
+	if active == nil || active.URL != p.URL || active.Path != p.Path {
+		return errFormat
+	}
+	if m.Overrides == nil {
+		m.Overrides = []override{}
+	}
+	return nil
+}
+
+func (cfg *config) describe(s map[string]any) {
+	list := make([]map[string]string, 0, len(cfg.Control.Profiles))
+	for _, p := range cfg.Control.Profiles {
+		selected := p.Selected
+		if p.ID == cfg.Control.Active {
+			selected, _ = s["selected"].(string)
+		}
+		list = append(list, map[string]string{"id": p.ID, "name": p.Name, "host": hostName(p.URL), "selected": selected})
+	}
+	s["profiles"] = list
+	s["active"] = cfg.Control.Active
+	s["overrides"] = cfg.Control.Overrides
+	s["needsMigration"] = cfg.legacy
+	s["publicKey"] = publicKey()
+}
+
+func (cfg *config) migrate(selected string) error {
+	if !cfg.legacy || selected == "" {
+		return errors.New("请先确认原配置有可用的节点。")
+	}
+	old := cfg.Other["proxy-groups"]
+	var groups []struct{ Name, Type string }
+	if old.Decode(&groups) != nil || len(groups) != 3 {
+		return errFormat
+	}
+	expected := map[string]bool{mainSelector: true, "新加坡": true, "美国": true}
+	for _, g := range groups {
+		if !expected[g.Name] || g.Type != "select" {
+			return errFormat
+		}
+		delete(expected, g.Name)
+	}
+	var flat yaml.Node
+	if err := flat.Encode([]map[string]any{{"name": mainSelector, "type": "select", "use": []string{"subscription"}, "empty-fallback": "REJECT"}}); err != nil {
+		return errFormat
+	}
+	p := cfg.Providers["subscription"]
+	if p.Other == nil {
+		p.Other = make(map[string]yaml.Node)
+	}
+	for _, key := range []string{"filter", "exclude-filter"} {
+		delete(p.Other, key)
+	}
+	var guard yaml.Node
+	if err := guard.Encode("direct|reject|compatible|pass"); err != nil {
+		return errFormat
+	}
+	p.Other["exclude-type"] = guard
+	cfg.Other["proxy-groups"] = flat
+	cfg.find(cfg.Control.Active).Selected = selected
+	cfg.legacy = false
+	cfg.migrating = true
+	return nil
+}
+
+func validateSource(raw string, allowed func(string) bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 4096 || u.Scheme != "https" || u.User != nil || u.Fragment != "" || !domainOK(strings.ToLower(u.Hostname())) || !allowed(u.Hostname()) {
+		return errors.New("请填写可解析的公网 HTTPS 订阅地址。")
+	}
+	return nil
+}
+
+func (cfg *config) subscription(s subscription, selected string, allowed func(string) bool) (bool, error) {
+	if cfg.legacy {
+		return false, errFormat
+	}
+	m := &cfg.Control
+	p := cfg.find(s.ID)
+	if s.Action != "add" && p == nil {
+		return false, errors.New("配置不存在，请刷新后再试。")
+	}
+	switch s.Action {
+	case "activate":
+		if p.ID == m.Active {
+			return false, nil
+		}
+		cfg.find(m.Active).Selected = selected
+		m.Active = p.ID
+		cfg.Providers["subscription"].URL = p.URL
+		cfg.Providers["subscription"].Path = p.Path
+		return true, nil
+	case "delete":
+		if p.ID == m.Active {
+			return false, errors.New("请先切换到其他配置，再删除使用中的配置。")
+		}
+		m.Profiles = slices.DeleteFunc(m.Profiles, func(v profile) bool { return v.ID == s.ID })
+		return false, nil
+	case "edit", "add":
+		if s.Action == "add" && (s.ID != "" || s.Sealed == "") {
+			return false, errors.New("请输入订阅地址。")
+		}
+		name := strings.TrimSpace(s.Name)
+		if utf8.RuneCountInString(name) > 80 || strings.Contains(name, "://") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return false, errors.New("请填写不超过 80 个字的配置名称。")
+		}
+		var raw string
+		if s.Sealed != "" {
+			var err error
+			raw, err = openURL(s.Sealed)
+			if err != nil {
+				return false, err
+			}
+			if err = validateSource(raw, allowed); err != nil {
+				return false, err
+			}
+		}
+		if s.Action == "add" {
+			m.Profiles = append(m.Profiles, profile{ID: rand.Text()})
+			p = &m.Profiles[len(m.Profiles)-1]
+		}
+		changed := raw != "" && raw != p.URL
+		if changed {
+			p.URL = raw
+			p.Path = fmt.Sprintf("./providers/lan31-%x.yaml", sha256.Sum256([]byte(p.ID+"\x00"+raw)))
+			p.Selected = ""
+		}
+		if name == "" {
+			name = hostName(p.URL)
+		}
+		p.Name = name
+		if changed && p.ID == m.Active {
+			cfg.Providers["subscription"].URL = p.URL
+			cfg.Providers["subscription"].Path = p.Path
+			return true, nil
+		}
+		return false, nil
+	default:
+		return false, errors.New("未知配置操作。")
+	}
+}

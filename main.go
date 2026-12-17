@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/app.js web/style.css
+//go:embed web/index.html web/app.js web/style.css web/nacl.min.js web/seal.js
 var ui embed.FS
 
 const prefix = "/app/lan31"
@@ -69,6 +70,7 @@ func main() {
 
 type trusted struct{}
 
+var startedAt = time.Now()
 var csrfKey = []byte(rand.Text())
 
 func csrfToken(uid string) string {
@@ -90,7 +92,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.TrimPrefix(r.URL.Path, prefix)
 	switch path {
-	case "", "/", "/index.html", "/style.css", "/app.js":
+	case "", "/", "/index.html", "/style.css", "/app.js", "/nacl.min.js", "/seal.js":
 		if r.Method != "GET" && r.Method != "HEAD" {
 			w.WriteHeader(405)
 			return
@@ -131,6 +133,7 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s, e := a.core.state()
 			if e == nil {
 				cfg.describe(s)
+				s["uptime"] = int64(time.Since(startedAt).Seconds())
 				s["csrf"] = csrfToken(h.Get("X-Trim-Userid"))
 			}
 			data, err = s, e
@@ -162,53 +165,113 @@ func (a *panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
 	dec.DisallowUnknownFields()
 	parse := func(v any) bool { return dec.Decode(v) == nil && dec.Decode(new(json.RawMessage)) == io.EOF }
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	switch path {
-	case "/api/select":
-		var input struct{ Region, Node string }
+	if path == "/api/delay" {
+		var input struct{ ID, Node string }
 		if !parse(&input) {
-			fail(400, "请选择节点")
+			fail(400, "请选择节点。")
 			return
 		}
-		if a.core.selectNode(input.Region, input.Node) != nil {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		cfg, err := loadConfig(a.dir)
+		if err != nil || cfg.legacy || input.ID != cfg.Control.Active {
+			fail(409, "请刷新配置。")
+			return
+		}
+		ms, err := a.core.delay(input.Node)
+		if err != nil {
+			fail(502, "延迟测试失败。")
+			return
+		}
+		respond(200, map[string]int{"delay": ms})
+		return
+	}
+	if !slices.Contains([]string{"/api/select", "/api/refresh", "/api/migrate", "/api/subscription", "/api/overrides", "/api/mode"}, path) {
+		fail(404, "接口不存在")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cfg, err := loadConfig(a.dir)
+	if err != nil {
+		fail(503, configStatus(err))
+		return
+	}
+	if cfg.legacy && path != "/api/migrate" {
+		fail(409, "请先启用全部节点。")
+		return
+	}
+	switch path {
+	case "/api/select":
+		var input struct{ ID, Node string }
+		if !parse(&input) || input.ID != cfg.Control.Active {
+			fail(409, "请刷新配置后重新选择。")
+			return
+		}
+		if a.core.selectNode(input.Node) != nil {
 			fail(409, "节点不可用，请刷新后重新选择。")
 			return
 		}
+	case "/api/mode":
+		var input struct{ Mode string }
+		if !parse(&input) || a.core.setMode(input.Mode) != nil {
+			fail(409, "切换模式失败，请刷新后检查。")
+			return
+		}
 	case "/api/refresh":
-		if !parse(&struct{}{}) {
-			fail(400, "参数无效")
+		var input struct{ ID string }
+		if !parse(&input) || input.ID != cfg.Control.Active {
+			fail(409, "当前配置已发生变化，请刷新后重试。")
 			return
 		}
 		if a.core.refresh() != nil {
 			fail(502, "订阅刷新失败，请检查订阅状态和网络。")
 			return
 		}
-	case "/api/subscription", "/api/overrides":
-		cfg, err := loadConfig(a.dir)
-		if err != nil {
-			fail(503, configStatus(err))
-			return
-		}
+	case "/api/migrate", "/api/subscription", "/api/overrides":
 		reload := true
-		if path == "/api/subscription" {
+		switch path {
+		case "/api/migrate":
+			if !parse(&struct{}{}) || !cfg.legacy {
+				fail(409, "配置已发生变化，请刷新。")
+				return
+			}
+			selected, _, _, e := a.core.selections()
+			if e != nil {
+				fail(503, "内核暂不可用。")
+				return
+			}
+			err = cfg.migrate(selected)
+		case "/api/subscription":
 			var input subscription
 			if !parse(&input) {
 				fail(400, "订阅参数无效")
 				return
 			}
-			if input.Action == "save" && origin.Scheme != "https" {
-				fail(403, "请通过 HTTPS 保存订阅链接。")
-				return
+			var selected string
+			if input.Action == "activate" {
+				selected, _, _, err = a.core.selections()
+				if err != nil {
+					fail(503, "内核暂不可用。")
+					return
+				}
 			}
-			reload, err = cfg.subscription(input)
-		} else {
+			reload, err = cfg.subscription(input, selected, publicHost)
+		case "/api/overrides":
 			var input struct{ Rules []override }
 			if !parse(&input) || input.Rules == nil {
 				fail(400, "规则参数无效")
 				return
 			}
 			err = cfg.updateRules(input.Rules)
+			if err == nil {
+				selected, _, _, e := a.core.selections()
+				if e != nil {
+					fail(503, "内核暂不可用。")
+					return
+				}
+				cfg.find(cfg.Control.Active).Selected = selected
+			}
 		}
 		if err != nil {
 			fail(400, err.Error())

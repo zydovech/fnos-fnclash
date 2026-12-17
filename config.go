@@ -2,10 +2,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"go.yaml.in/yaml/v3"
 	"net"
 	"net/url"
 	"os"
@@ -14,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type override struct {
@@ -23,7 +22,6 @@ type override struct {
 
 func (o override) line() string { return "DOMAIN-SUFFIX," + o.Domain + "," + o.Policy }
 
-type subscription struct{ Slot, Action, URL string }
 type provider struct {
 	URL   string               `yaml:"url"`
 	Path  string               `yaml:"path"`
@@ -32,14 +30,11 @@ type provider struct {
 type config struct {
 	Providers map[string]*provider `yaml:"proxy-providers"`
 	Rules     []string             `yaml:"rules"`
-	Control   struct {
-		Active    string     `yaml:"active"`
-		OtherURL  string     `yaml:"other-url,omitempty"`
-		OtherPath string     `yaml:"other-path,omitempty"`
-		Overrides []override `yaml:"overrides"`
-	} `yaml:"x-lan31"`
-	Other    map[string]yaml.Node `yaml:",inline"`
-	original []byte
+	Control   panelSettings        `yaml:"x-lan31"`
+	legacy    bool
+	migrating bool
+	Other     map[string]yaml.Node `yaml:",inline"`
+	original  []byte
 }
 
 var errFormat = errors.New("配置已发生变化，请先检查原始配置。")
@@ -57,34 +52,19 @@ func loadConfig(dir string) (*config, error) {
 	if p == nil || p.URL == "" || p.Path == "" || len(cfg.Rules) == 0 || cfg.Rules[len(cfg.Rules)-1] != "MATCH,DIRECT" {
 		return nil, errFormat
 	}
-	if cfg.Control.Active == "" {
-		cfg.Control.Active = "primary"
-	}
-	if cfg.Control.Active != "primary" && cfg.Control.Active != "backup" {
-		return nil, errFormat
-	}
-	if cfg.Control.Overrides == nil {
-		cfg.Control.Overrides = []override{}
+	if err := cfg.initProfiles(); err != nil {
+		return nil, err
 	}
 	cfg.original = data
 	return &cfg, nil
 }
+
 func hostName(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" {
 		return ""
 	}
 	return u.Hostname()
-}
-func (cfg *config) describe(s map[string]any) {
-	primary, backup := hostName(cfg.Providers["subscription"].URL), hostName(cfg.Control.OtherURL)
-	if cfg.Control.Active == "backup" {
-		primary, backup = backup, primary
-	}
-	s["active"] = cfg.Control.Active
-	s["primary"] = primary
-	s["backup"] = backup
-	s["overrides"] = cfg.Control.Overrides
 }
 
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -101,44 +81,7 @@ func domainOK(name string) bool {
 	ext := name[strings.LastIndexByte(name, '.')+1:]
 	return len(ext) > 1 && ext[0] >= 'a' && ext[0] <= 'z' && ext != "local" && ext != "lan" && ext != "internal" && ext != "localhost" && ext != "arpa"
 }
-func (cfg *config) subscription(s subscription) (bool, error) {
-	meta := &cfg.Control
-	p := cfg.Providers["subscription"]
-	if s.Slot != "primary" && s.Slot != "backup" {
-		return false, errors.New("请选择主订阅或备用订阅。")
-	}
-	isActive := s.Slot == meta.Active
-	switch s.Action {
-	case "delete":
-		if s.Slot != "backup" || isActive {
-			return false, errors.New("只能删除未启用的备用订阅。")
-		}
-		meta.OtherURL, meta.OtherPath = "", ""
-		return false, nil
-	case "activate":
-		if isActive || meta.OtherURL == "" || meta.OtherPath == "" {
-			return false, errors.New("该订阅未配置或已在使用。")
-		}
-		p.URL, meta.OtherURL = meta.OtherURL, p.URL
-		p.Path, meta.OtherPath = meta.OtherPath, p.Path
-		meta.Active = s.Slot
-		return true, nil
-	case "save":
-		u, err := url.Parse(s.URL)
-		if err != nil || len(s.URL) > 4096 || u.Scheme != "https" || u.User != nil || u.Fragment != "" || !domainOK(strings.ToLower(u.Hostname())) || !publicHost(u.Hostname()) {
-			return false, errors.New("请填写可解析的公网 HTTPS 订阅地址。")
-		}
-		cache := fmt.Sprintf("./providers/lan31-%x.yaml", sha256.Sum256([]byte(s.URL)))
-		if isActive {
-			p.URL, p.Path = s.URL, cache
-		} else {
-			meta.OtherURL, meta.OtherPath = s.URL, cache
-		}
-		return isActive, nil
-	default:
-		return false, errors.New("未知订阅操作。")
-	}
-}
+
 func (cfg *config) updateRules(next []override) error {
 	if len(next) > 64 {
 		return errors.New("最多支持 64 条自定义规则。")
@@ -171,6 +114,7 @@ func (cfg *config) updateRules(next []override) error {
 	cfg.Control.Overrides = next
 	return nil
 }
+
 func replaceFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".lan31-")
 	if err != nil {
@@ -189,15 +133,39 @@ func replaceFile(path string, data []byte) error {
 	}
 	return os.Rename(f.Name(), path)
 }
+
 func (a *panel) commit(cfg *config, reload bool) error {
 	path := filepath.Join(a.dir, "config.yaml")
+	if cfg.legacy {
+		return errors.New("请先启用全部节点。")
+	}
 	data, err := yaml.Marshal(cfg)
-	if err != nil {
+	if err != nil || len(data) > 2<<20 {
 		return errFormat
 	}
 	current, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(current, cfg.original) {
 		return errFormat
+	}
+	var previous string
+	if reload {
+		previous, _, _, err = a.core.selections()
+		if err != nil {
+			return errCoreUnavailable
+		}
+	}
+	if cfg.migrating {
+		backup := path + ".before-profiles"
+		saved, e := os.ReadFile(backup)
+		if errors.Is(e, os.ErrNotExist) {
+			e = replaceFile(backup, current)
+			if e == nil {
+				saved, e = os.ReadFile(backup)
+			}
+		}
+		if e != nil || !bytes.Equal(saved, current) {
+			return errors.New("无法确认原配置备份，未执行迁移。")
+		}
 	}
 	if replaceFile(path+".last-good", current) != nil || replaceFile(path, data) != nil {
 		return errors.New("写入失败，请检查旁路由专用目录权限和空间。")
@@ -205,17 +173,34 @@ func (a *panel) commit(cfg *config, reload bool) error {
 	if !reload {
 		return nil
 	}
-	if a.core.reload() == nil {
-		for i := 0; i < 5; i++ {
-			region, groups, _, err := a.core.selections()
-			if err == nil && slices.ContainsFunc(groups, func(g coreGroup) bool { return g.Name == region && g.Selected != "" }) {
-				return nil
-			}
-			time.Sleep(400 * time.Millisecond)
-		}
+	if a.core.reload() == nil && a.restoreSelection(cfg.find(cfg.Control.Active).Selected, cfg.migrating) {
+		return nil
 	}
-	if replaceFile(path, current) != nil || a.core.reload() != nil {
+	if replaceFile(path, current) != nil || a.core.reload() != nil || previous != "" && a.core.selectNode(previous) != nil {
 		return errors.New("重载异常，请立即检查旁路由并核对 last-good 备份。")
 	}
-	return errors.New("新配置未生效或当前地区没有可用节点，已恢复原配置。")
+	return errors.New("未能加载配置或没有可用节点，已恢复原配置。")
+}
+
+func (a *panel) restoreSelection(preferred string, required bool) bool {
+	for i := 0; i < 6; i++ {
+		if flat, err := a.core.groupsFlat(); err == nil && flat {
+			active, groups, _, err := a.core.selections()
+			if err == nil {
+				if _, ok := findCoreGroup(groups, preferred); ok && preferred != "" {
+					return a.core.selectNode(preferred) == nil
+				}
+				if !required {
+					if active != "" {
+						return true
+					}
+					if len(groups) > 0 && len(groups[0].Nodes) > 0 {
+						return a.core.selectNode(groups[0].Nodes[0].Name) == nil
+					}
+				}
+			}
+		}
+		time.Sleep(350 * time.Millisecond)
+	}
+	return false
 }

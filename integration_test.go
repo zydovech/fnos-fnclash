@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,6 +57,9 @@ func TestMihomoIntegration(t *testing.T) {
 		switch r.URL.Path {
 		case "/backup":
 			label = "Backup"
+		case "/broken":
+			io.WriteString(w, "proxies: []\n")
+			return
 		case "/unsupported":
 			io.WriteString(w, "proxies:\n  - {name: JP, type: socks5, server: 127.0.0.1, port: 1}\n")
 			return
@@ -68,7 +70,7 @@ func TestMihomoIntegration(t *testing.T) {
 		}
 		w.Header().Set("Subscription-Userinfo", "upload=50; download=200; total=4096; expire=2147483647")
 		io.WriteString(w, "proxies:\n")
-		for _, name := range []string{"SG1", "US1", "US2", "JP1"} {
+		for _, name := range []string{"JP1", "SG1", "US1", "US2", "London / UK 02"} {
 			fmt.Fprintf(w, "  - {name: %s %s, type: socks5, server: 127.0.0.1, port: 1}\n", name, label)
 		}
 	}))
@@ -116,7 +118,7 @@ func TestMihomoIntegration(t *testing.T) {
 		time.Sleep(40 * time.Millisecond)
 	}
 	state, err := app.core.state()
-	if err != nil || state["region"] != "新加坡" || state["mode"] != "rule" {
+	if err != nil || state["selected"] != "SG1 Main" || state["mode"] != "rule" {
 		t.Fatalf("Unexpected state %v, error %v", state, err)
 	}
 	checkCoreJSON(t, state["usage"], `{"used":250,"total":4096,"expire":2147483647}`)
@@ -144,18 +146,36 @@ func TestMihomoIntegration(t *testing.T) {
 	api("GET", "state", "", 200)
 	api("GET", "connections", "", 200)
 	api("GET", "rules", "", 200)
-	if err := app.core.selectNode("美国", "JP1 Main"); err == nil {
-		t.Fatal("Unlisted node was accepted")
+	api("POST", "select", `{"id":"p0","node":"JP1 Main"}`, 409)
+	api("POST", "migrate", "{}", 200)
+	api("POST", "migrate", "{}", 409)
+	saved, err := os.ReadFile(path + ".before-profiles")
+	if err != nil || string(saved) != fmt.Sprintf(isolatedCoreConfig, server.URL) {
+		t.Fatal("Missing original backup")
 	}
-	api("POST", "select", `{"region":"美国","node":"US2 Main"}`, 200)
-	checkSelection := func(region, selection string) {
+	checkSelection := func(selection string) {
 		t.Helper()
 		current, groups, _, err := app.core.selections()
-		if err != nil || current != region || !slices.ContainsFunc(groups, func(g coreGroup) bool { return g.Name == region && g.Selected == selection }) {
-			t.Fatalf("Unexpected selection %s %v, error %v", current, groups, err)
+		if err != nil || current != selection || len(groups) != 1 {
+			t.Fatalf("Unexpected selection %q, want %q, error %v", current, selection, err)
 		}
 	}
-	checkSelection("美国", "US2 Main")
+	checkSelection("SG1 Main")
+	api("POST", "select", `{"id":"p0","node":"JP1 Main"}`, 200)
+	checkSelection("JP1 Main")
+	api("POST", "select", `{"id":"p0","node":"London / UK 02 Main"}`, 200)
+	checkSelection("London / UK 02 Main")
+	api("POST", "select", `{"id":"p0","node":"DIRECT"}`, 409)
+	api("POST", "select", `{"id":"other","node":"US2 Main"}`, 409)
+	for _, mode := range []string{"global", "direct", "rule"} {
+		api("POST", "mode", fmt.Sprintf(`{"mode":"%s"}`, mode), 200)
+		state, err := app.core.state()
+		if err != nil || state["mode"] != mode {
+			t.Fatalf("Mode switch failed: %s", mode)
+		}
+	}
+	api("POST", "select", `{"id":"p0","node":"US2 Main"}`, 200)
+	checkSelection("US2 Main")
 	before := requests.Load()
 	if err := app.core.refresh(); err != nil || requests.Load() <= before {
 		t.Fatalf("Provider refresh failed: %v", err)
@@ -170,6 +190,7 @@ func TestMihomoIntegration(t *testing.T) {
 	}
 	cfg := load()
 	cfg.Rules = []string{"DOMAIN-SUFFIX,example.org,IKUUU", "MATCH,DIRECT"}
+	cfg.find("p0").Selected = "US2 Main"
 	if err := app.commit(cfg, true); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +198,7 @@ func TestMihomoIntegration(t *testing.T) {
 	if err != nil || !strings.Contains(fmt.Sprint(rules), "example.org") {
 		t.Fatalf("Reload failed: %v %v", rules, err)
 	}
-	checkSelection("美国", "US2 Main")
+	checkSelection("US2 Main")
 	cfg = load()
 	cfg.Rules = []string{"UNSUPPORTED-RULE,invalid,DIRECT", "MATCH,DIRECT"}
 	if err := app.commit(cfg, true); err == nil {
@@ -186,32 +207,34 @@ func TestMihomoIntegration(t *testing.T) {
 	if !bytes.Equal(load().original, cfg.original) {
 		t.Fatal("Failed reload changed the file")
 	}
-	checkSelection("美国", "US2 Main")
+	checkSelection("US2 Main")
 	cfg = load()
-	cfg.Control.OtherURL = server.URL + "/unsupported"
-	cfg.Control.OtherPath = "./providers/unsupported.yaml"
-	if _, err := cfg.subscription(subscription{Slot: "backup", Action: "activate"}); err != nil {
+	for _, source := range []string{"unsupported", "backup", "broken"} {
+		cfg.Control.Profiles = append(cfg.Control.Profiles, profile{ID: source, Name: source, URL: server.URL + "/" + source, Path: "./providers/" + source + ".yaml"})
+	}
+	if err := app.commit(cfg, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := app.commit(cfg, true); err == nil {
-		t.Fatal("Accepted backup without permitted nodes")
+	activate := func(id string, code int) {
+		t.Helper()
+		api("POST", "subscription", fmt.Sprintf(`{"action":"activate","id":"%s"}`, id), code)
 	}
-	if !bytes.Equal(load().original, cfg.original) {
-		t.Fatal("Missing node rejection changed the file")
+	activate("unsupported", 200)
+	checkSelection("JP")
+	activate("p0", 200)
+	checkSelection("US2 Main")
+	current := load()
+	activate("broken", 502)
+	if !bytes.Equal(load().original, current.original) {
+		t.Fatal("An empty source changed the original configuration")
 	}
-	checkSelection("美国", "US2 Main")
-	cfg = load()
-	cfg.Control.OtherURL = server.URL + "/backup"
-	cfg.Control.OtherPath = "./providers/backup.yaml"
-	if _, err := cfg.subscription(subscription{Slot: "backup", Action: "activate"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := app.commit(cfg, true); err != nil {
-		t.Fatal(err)
-	}
-	checkSelection("美国", "US1 Backup")
-	if err := app.core.selectNode("新加坡", ""); err != nil {
-		t.Fatal(err)
-	}
-	checkSelection("新加坡", "SG1 Backup")
+	checkSelection("US2 Main")
+	activate("backup", 200)
+	api("POST", "select", `{"id":"backup","node":"JP1 Backup"}`, 200)
+	activate("p0", 200)
+	checkSelection("US2 Main")
+	activate("backup", 200)
+	checkSelection("JP1 Backup")
+	activate("p0", 200)
+	checkSelection("US2 Main")
 }

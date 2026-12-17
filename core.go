@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -26,7 +27,7 @@ const (
 var (
 	errCoreUnavailable = errors.New("无法连接旁路由，请检查内核及应用目录权限。")
 	errCoreResponse    = errors.New("旁路由返回的数据异常，请检查内核运行状态。")
-	errCoreSelection   = errors.New("该地区或节点不可用，请刷新后重新选择。")
+	errCoreSelection   = errors.New("该节点不可用，请刷新后重新选择。")
 )
 
 type core struct {
@@ -53,6 +54,9 @@ func newCore(dir string) *core {
 
 func (c *core) request(method, path string, body []byte, result any) error {
 	timeout := 2 * time.Second
+	if method == http.MethodGet && strings.HasPrefix(path, coreProviderPath+"/") {
+		timeout = 7 * time.Second
+	}
 	if method == http.MethodPut && (path == coreProviderPath || path == coreReloadPath) {
 		timeout = 20 * time.Second
 	}
@@ -89,6 +93,7 @@ type coreNode struct {
 }
 
 type coreGroup struct {
+	active   bool
 	Name     string     `json:"name"`
 	Selected string     `json:"selected"`
 	Nodes    []coreNode `json:"nodes"`
@@ -118,43 +123,133 @@ func (c *core) selections() (string, []coreGroup, coreProvider, error) {
 	if parent.Type != "Selector" {
 		return "", nil, provider, errCoreResponse
 	}
-	known := make(map[string]coreNode, len(provider.Proxies))
-	for _, node := range provider.Proxies {
-		if blockedCoreNode(node.Name) || blockedCoreNode(node.Type) {
+	known := provider.nodes()
+	groups := make([]coreGroup, 0, 2)
+	selected := ""
+	for _, name := range parent.All {
+		child := proxies.Proxies[name]
+		if child.Type != "Selector" || name == mainSelector || name == "GLOBAL" {
 			continue
 		}
-		known[node.Name] = node
-	}
-	groups := make([]coreGroup, 0, 2)
-	for _, region := range []string{"新加坡", "美国"} {
-		selector := proxies.Proxies[region]
-		group := coreGroup{Name: region, Nodes: []coreNode{}}
-		if selector.Type == "Selector" && slices.Contains(parent.All, region) {
-			for _, name := range selector.All {
-				if node, ok := known[name]; ok {
-					group.Nodes = append(group.Nodes, node)
-					if name == selector.Now {
-						group.Selected = name
-					}
-				}
-			}
-		}
+		group := child.group(name, known, parent.Now == name)
 		groups = append(groups, group)
+		if group.active {
+			selected = group.Selected
+		}
 	}
-	return parent.Now, groups, provider, nil
+	if len(groups) == 0 {
+		group := parent.group(mainSelector, known, true)
+		groups = append(groups, group)
+		selected = group.Selected
+	}
+	return selected, groups, provider, nil
 }
 
-func blockedCoreNode(value string) bool {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "", "DIRECT", "REJECT", "REJECT-DROP", "REJECTDROP", "PASS", "COMPATIBLE", "GLOBAL", "SELECTOR", "FALLBACK", "URLTEST", "LOADBALANCE":
-		return true
+func (p coreProvider) nodes() map[string]coreNode {
+	nodes := make(map[string]coreNode, len(p.Proxies))
+	for _, n := range p.Proxies {
+		switch strings.ToUpper(strings.TrimSpace(n.Name)) {
+		case "", "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL":
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(n.Type)) {
+		case "", "DIRECT", "REJECT", "REJECT-DROP", "REJECTDROP", "PASS", "COMPATIBLE", "SELECTOR", "FALLBACK", "URLTEST", "LOADBALANCE", "RELAY":
+			continue
+		}
+		nodes[n.Name] = n
 	}
-	return false
+	return nodes
+}
+
+func (s coreSelector) group(name string, known map[string]coreNode, active bool) coreGroup {
+	group := coreGroup{Name: name, Nodes: []coreNode{}, active: active}
+	for _, n := range s.All {
+		if node, ok := known[n]; ok {
+			group.Nodes = append(group.Nodes, node)
+			if s.Now == n {
+				group.Selected = n
+			}
+		}
+	}
+	return group
+}
+
+func (c *core) groupsFlat() (bool, error) {
+	_, groups, p, err := c.selections()
+	if err != nil {
+		return false, err
+	}
+	if len(groups) != 1 || groups[0].Name != mainSelector || len(groups[0].Nodes) == 0 {
+		return false, nil
+	}
+	remaining := p.nodes()
+	for _, n := range groups[0].Nodes {
+		delete(remaining, n.Name)
+	}
+	return len(remaining) == 0, nil
+}
+
+type coreSettings struct {
+	Mode string
+	Tun  struct{ Enable bool }
+}
+
+func (c *core) attachGlobalSelector() error {
+	var group coreSelector
+	if err := c.request(http.MethodGet, "/proxies/GLOBAL", nil, &group); err != nil {
+		return err
+	}
+	if group.Type != "Selector" || !slices.Contains(group.All, mainSelector) {
+		return errCoreSelection
+	}
+	if group.Now == mainSelector {
+		return nil
+	}
+	if err := c.setCoreSelector("GLOBAL", mainSelector); err != nil {
+		return err
+	}
+	var selected coreSelector
+	if err := c.request(http.MethodGet, "/proxies/GLOBAL", nil, &selected); err != nil {
+		return err
+	}
+	if selected.Now != mainSelector {
+		return errCoreSelection
+	}
+	return nil
+}
+
+func (c *core) setMode(mode string) error {
+	c.writes.Lock()
+	defer c.writes.Unlock()
+	switch mode {
+	case "global":
+		if err := c.attachGlobalSelector(); err != nil {
+			return err
+		}
+	case "rule", "direct":
+	default:
+		return errors.New("不支持的运行模式。")
+	}
+	body, err := json.Marshal(map[string]string{"mode": mode})
+	if err != nil {
+		return errCoreResponse
+	}
+	if err := c.request(http.MethodPatch, "/configs", body, nil); err != nil {
+		return err
+	}
+	var config coreSettings
+	if err := c.request(http.MethodGet, "/configs", nil, &config); err != nil {
+		return err
+	}
+	if config.Mode != mode {
+		return errors.New("无法确认模式切换，请刷新后检查。")
+	}
+	return nil
 }
 
 func (c *core) state() (map[string]any, error) {
 	var version struct{ Version string }
-	var config struct{ Mode string }
+	var config coreSettings
 	var stats struct {
 		DownloadTotal, UploadTotal int64
 		Memory                     uint64
@@ -169,9 +264,13 @@ func (c *core) state() (map[string]any, error) {
 	if err := c.request(http.MethodGet, "/connections", nil, &stats); err != nil {
 		return nil, err
 	}
-	region, groups, provider, err := c.selections()
+	selected, groups, provider, err := c.selections()
 	if err != nil {
 		return nil, err
+	}
+	nodes := []coreNode{}
+	for _, group := range groups {
+		nodes = append(nodes, group.Nodes...)
 	}
 	updated := ""
 	if !provider.UpdatedAt.IsZero() {
@@ -179,7 +278,7 @@ func (c *core) state() (map[string]any, error) {
 	}
 	info := provider.SubscriptionInfo
 	return map[string]any{
-		"version": version.Version, "mode": config.Mode, "region": region, "groups": groups,
+		"version": version.Version, "mode": config.Mode, "tun": config.Tun.Enable, "selected": selected, "nodes": nodes,
 		"download": stats.DownloadTotal, "upload": stats.UploadTotal, "connections": len(stats.Connections),
 		"memory": stats.Memory, "updated": updated,
 		"usage": map[string]int64{"used": info.Upload + info.Download, "total": info.Total, "expire": info.Expire},
@@ -236,46 +335,95 @@ func (c *core) setCoreSelector(group, name string) error {
 	if err != nil {
 		return errCoreSelection
 	}
-	return c.request(http.MethodPut, "/proxies/"+url.PathEscape(group), body, nil)
+	return c.request(http.MethodPut, "/proxies/"+escapedCoreName(group), body, nil)
 }
 
-func (c *core) selectNode(region, node string) error {
+func findCoreGroup(groups []coreGroup, node string) (coreGroup, bool) {
+	for _, g := range groups {
+		if slices.ContainsFunc(g.Nodes, func(n coreNode) bool { return n.Name == node }) {
+			return g, true
+		}
+	}
+	return coreGroup{}, false
+}
+
+func (c *core) selectNode(node string) error {
 	c.writes.Lock()
 	defer c.writes.Unlock()
-	current, groups, _, err := c.selections()
+	selected, groups, _, err := c.selections()
 	if err != nil {
 		return err
 	}
-	for _, group := range groups {
-		if group.Name != region {
-			continue
-		}
-		if node == "" {
-			node = group.Selected
-		}
-		if !slices.ContainsFunc(group.Nodes, func(n coreNode) bool { return n.Name == node }) {
-			return errCoreSelection
-		}
-		changed := node != group.Selected
-		if changed {
-			if err := c.setCoreSelector(region, node); err != nil {
-				return err
-			}
-		}
-		if region == current {
-			return nil
-		}
-		if err := c.setCoreSelector(mainSelector, region); err != nil {
-			if changed && group.Selected != "" {
-				if undo := c.setCoreSelector(region, group.Selected); undo != nil {
-					return errors.New("地区切换失败，请刷新并检查该地区的节点选择。")
-				}
-			}
-			return err
-		}
+	target, ok := findCoreGroup(groups, node)
+	if !ok {
+		return errCoreSelection
+	}
+	if selected == node {
 		return nil
 	}
-	return errCoreSelection
+	changed := target.Selected != node
+	if changed {
+		if err := c.setCoreSelector(target.Name, node); err != nil {
+			return err
+		}
+	}
+	if !target.active {
+		err = c.setCoreSelector(mainSelector, target.Name)
+	}
+	if err == nil {
+		now, _, _, verifyErr := c.selections()
+		if verifyErr == nil && now == node {
+			return nil
+		}
+		err = errors.New("无法确认节点切换，请刷新后检查。")
+		if !target.active {
+			for _, group := range groups {
+				if group.active && group.Selected != "" {
+					if undo := c.setCoreSelector(mainSelector, group.Name); undo != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	if changed && target.Selected != "" {
+		if undo := c.setCoreSelector(target.Name, target.Selected); undo != nil {
+			return errors.New("无法恢复原节点，请刷新后检查。")
+		}
+	}
+	return err
+}
+
+func escapedCoreName(name string) string {
+	if name == "." || name == ".." {
+		return strings.Repeat("%2E", len(name))
+	}
+	// chi needs a raw path to preserve literal percent escapes until Mihomo decodes them.
+	for i := 0; i+2 < len(name); i++ {
+		if name[i] != '%' {
+			continue
+		}
+		if _, err := url.PathUnescape(name[i : i+3]); err == nil {
+			return url.PathEscape(name[:i+1]) + fmt.Sprintf("%%%02X", name[i+1]) + url.PathEscape(name[i+2:])
+		}
+	}
+	return url.PathEscape(name)
+}
+
+func (c *core) delay(node string) (int, error) {
+	_, groups, _, err := c.selections()
+	if err != nil {
+		return 0, err
+	}
+	if _, ok := findCoreGroup(groups, node); !ok {
+		return 0, errCoreSelection
+	}
+	path := coreProviderPath + "/" + escapedCoreName(node) + "/healthcheck?url=" + url.QueryEscape("https://www.gstatic.com/generate_204") + "&timeout=5000"
+	var result struct{ Delay int }
+	if err := c.request(http.MethodGet, path, nil, &result); err != nil || result.Delay <= 0 || result.Delay > 5000 {
+		return 0, errors.New("节点测速未成功，请稍后重试。")
+	}
+	return result.Delay, nil
 }
 
 func (c *core) refresh() error {
