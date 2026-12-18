@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { JSDOM } = require('jsdom');
 
-const read = file => readFileSync(join(__dirname, 'web', file), 'utf8');
+const read = file => readFileSync(join(__dirname, '..', file), 'utf8');
 const origin = 'http://nas.invalid';
 const path = '/app/lan31/';
 const html = read('index.html').replace('{{session}}', 'test-window');

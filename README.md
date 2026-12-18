@@ -36,23 +36,45 @@
 
 若要撤销接入，先保存面板启用后需要保留的改动，核实迁移备份与原始文件，再恢复原 Compose 文件和原配置，在原项目内重新构建。保留外部网络和数据卷。恢复后验证 DNS、国内直连和海外出口。仅停止或卸载管理应用无须撤销接入。
 
+## 代码结构
+
+| 目录 | 内容 |
+| --- | --- |
+| [server/](server/) | Go 服务和测试。入口在 `main.go`，飞牛会话与页面访问在 `gateway.go`，管理接口在 `api.go`，Mihomo 通信在 `core.go`。 |
+| [web/](web/) | 桌面和手机共用的页面与脚本。`assets.go` 列出打包资源，前端测试放在 [web/tests/](web/tests/)。 |
+| [fpk/](fpk/) | 飞牛安装清单、入口图标、权限配置和启停脚本。 |
+| [scripts/](scripts/) | 构建飞牛安装包的脚本。 |
+| [licenses/](licenses/) | 随应用分发的第三方许可和声明。 |
+
 ## 构建与测试
 
-图标取自 [FlClash 的应用图标](https://github.com/concord-net/FlClash/blob/dc3f620159197a3bfeb99f6d70185266d314de42/assets_source/images/icon/app.svg)，保留原始矢量文件 `web/icon.svg` 和上游许可 `LICENSE.FlClash`。飞牛安装包和入口使用该图标的 64 和 256 像素 PNG。FnClash 是独立的飞牛管理应用。
+图标取自 [FlClash 的应用图标](https://github.com/concord-net/FlClash/blob/dc3f620159197a3bfeb99f6d70185266d314de42/assets_source/images/icon/app.svg)，保留原始矢量文件 `web/icon.svg` 和上游许可 [LICENSE.FlClash](licenses/LICENSE.FlClash)。飞牛安装包和入口使用该图标的 64 和 256 像素 PNG。FnClash 是独立的飞牛管理应用。
 
-使用 Go 1.24.3 或更高版本和飞牛官方 fnpack 1.3.4。通过 [飞牛开发文档](https://developer.fnnas.com/docs/cli/fnpack/) 获取打包工具，核对来源和校验值。安装包为自用未签名版本，无需发布到应用中心。
+在仓库根目录运行以下命令。构建需要 Go 1.24.3 或更高版本和飞牛官方 fnpack 1.3.4。通过 [飞牛开发文档](https://developer.fnnas.com/docs/cli/fnpack/) 获取打包工具，核对来源和校验值。安装包为自用未签名版本，无需发布到应用中心。
+
+```sh
+FNPACK=/absolute/path/to/fnpack ./scripts/build.sh
+```
+
+安装包和 SHA-256 校验文件写入 `dist/`。Go 编译时直接嵌入网页资源，无需预先安装前端测试依赖。
+
+### 运行测试
+
+测试使用 Node.js 24。将 `CHROME_PATH` 指向本机 Chrome 或 Chromium 可执行文件。
 
 ```sh
 go vet ./...
 go test -race ./...
-MIHOMO_BIN=/absolute/path/to/mihomo go test -race -count=1 ./...
-FNPACK=/absolute/path/to/fnpack ./build.sh
+npm --prefix web ci
+CHROME_PATH=/absolute/path/to/chrome npm --prefix web test
 ```
 
-集成测试在本机启动独立的 Mihomo 和回环测试订阅，禁用 TUN 和 DNS。未指定 MIHOMO_BIN 时仅执行普通测试。构建结果和 SHA-256 文件位于 dist 目录。
+单独运行桌面或手机测试可使用 `npm --prefix web run test:desktop` 或 `CHROME_PATH=/absolute/path/to/chrome npm --prefix web run test:mobile`。前端测试会模拟飞牛桌面窗口、手机 App 消息和订阅数据。发布前仍建议在真机确认入口和返回手势。
+
+指定 `MIHOMO_BIN` 可额外运行内核集成测试。测试启动独立的 Mihomo 实例和本机回环订阅服务，禁用 TUN 和 DNS。
+
+```sh
+MIHOMO_BIN=/absolute/path/to/mihomo go test -race -count=1 ./server
+```
 
 安装包内的 `web/trim.js` 来自[飞牛 SDK 0.7.0](https://www.npmjs.com/package/@trimjs/web-app/v/0.7.0) 的 `dist/index.js`，SHA-256 为 `589e8d1dd5ffce5ac033b9aab54d61f72d39acab3373fc63eeef6d4ef89b65fd`。打开应用时无需访问外部脚本服务。没有申请文件或后端平台权限。
-
-前端回归测试在本地模拟飞牛桌面窗口和订阅数据，覆盖直接访问限制、节点搜索与选择、订阅用量显示和手动测速策略。在可加载 jsdom 27.4.0 的 Node.js 环境运行 `node --test dashboard.test.cjs`。该测试依赖不会打入安装包。
-
-移动端回归测试用本地 Chromium 运行真实的飞牛 SDK，并模拟 App 消息和面板数据。使用可加载 playwright-core 的 Node.js 环境，设置 `CHROME_PATH` 为浏览器可执行文件路径，运行 `node --test mobile.test.cjs`。覆盖安卓接口就绪时序、应用信息缺失或不响应、不同消息格式、宿主缺失、会话失效、主题、表单、返回、键盘占位和 HTTP 订阅提示及加密提交。发布前仍建议用真机确认客户端入口和手势。

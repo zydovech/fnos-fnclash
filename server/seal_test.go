@@ -18,7 +18,7 @@ func TestBrowserSealsSubscription(t *testing.T) {
  const fs = require('node:fs');
  const browser = vm.createContext({crypto: require('node:crypto').webcrypto, TextEncoder, Uint8Array, btoa, atob});
  vm.runInContext('this.self = this.window = this', browser);
- for (const file of ['web/nacl.min.js','web/seal.js']) {
+ for (const file of ['../web/nacl.min.js','../web/seal.js']) {
    vm.runInContext(fs.readFileSync(file, 'utf8'), browser, {filename: file});
  }
  const {url,key} = JSON.parse(fs.readFileSync(0, 'utf8'));

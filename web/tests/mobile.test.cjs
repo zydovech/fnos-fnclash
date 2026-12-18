@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { chromium } = require('playwright-core');
 
 const base = 'https://nas.invalid/app/lan31/';
-const read = name => readFileSync(join(__dirname, 'web', name), 'utf8');
+const read = name => readFileSync(join(__dirname, '..', name), 'utf8');
 const html = read('index.html').replace('lan31-session', 'lan31-start').replace('{{session}}', 'bootstrap');
 const state = {
   publicKey:Buffer.alloc(32, 9).toString('base64'),
@@ -137,7 +137,7 @@ for (const format of ['object','old','partial','early','platform-only']) {
 
 test('the mobile home title matches the installed app after returning from another tab', async t => {
   const {page} = await open(t, 'working');
-  const manifest = readFileSync(join(__dirname, 'fpk', 'manifest'), 'utf8');
+  const manifest = readFileSync(join(__dirname, '..', '..', 'fpk', 'manifest'), 'utf8');
   const name = manifest.match(/^display_name=(.+)$/m)[1].trim();
   await page.locator('nav [data-page=tools]').waitFor();
   assert.equal(await page.title(), name);

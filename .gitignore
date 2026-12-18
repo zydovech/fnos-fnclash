@@ -1,3 +1,7 @@
 /dist/
 /lan31
+/web/node_modules/
+*.fpk
+*.log
 .DS_Store
+.env*
