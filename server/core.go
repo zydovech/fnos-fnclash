@@ -21,7 +21,6 @@ const (
 	coreProviderPath = "/providers/proxies/subscription"
 	coreReloadPath   = "/configs?force=true"
 	coreLimit        = 8 << 20
-	mainSelector     = "IKUUU"
 )
 
 var (
@@ -115,16 +114,19 @@ type coreSelector struct {
 	All       []string
 }
 
-func (c *core) selections() (string, []coreGroup, coreProvider, error) {
+func (c *core) selections(selector string) (string, []coreGroup, coreProvider, error) {
 	var proxies struct{ Proxies map[string]coreSelector }
 	var provider coreProvider
+	if selector == "" {
+		return "", nil, provider, errCoreResponse
+	}
 	if err := c.request(http.MethodGet, "/proxies", nil, &proxies); err != nil {
 		return "", nil, provider, err
 	}
 	if err := c.request(http.MethodGet, coreProviderPath, nil, &provider); err != nil {
 		return "", nil, provider, err
 	}
-	parent := proxies.Proxies[mainSelector]
+	parent := proxies.Proxies[selector]
 	if parent.Type != "Selector" {
 		return "", nil, provider, errCoreResponse
 	}
@@ -133,7 +135,7 @@ func (c *core) selections() (string, []coreGroup, coreProvider, error) {
 	selected := ""
 	for _, name := range parent.All {
 		child := proxies.Proxies[name]
-		if child.Type != "Selector" || name == mainSelector || name == "GLOBAL" {
+		if child.Type != "Selector" || name == selector || name == "GLOBAL" {
 			continue
 		}
 		group := child.group(name, known, parent.Now == name)
@@ -143,7 +145,7 @@ func (c *core) selections() (string, []coreGroup, coreProvider, error) {
 		}
 	}
 	if len(groups) == 0 {
-		group := parent.group(mainSelector, known, true)
+		group := parent.group(selector, known, true)
 		groups = append(groups, group)
 		selected = group.Selected
 	}
@@ -179,12 +181,12 @@ func (s coreSelector) group(name string, known map[string]coreNode, active bool)
 	return group
 }
 
-func (c *core) groupsFlat() (bool, error) {
-	_, groups, p, err := c.selections()
+func (c *core) groupsFlat(selector string) (bool, error) {
+	_, groups, p, err := c.selections(selector)
 	if err != nil {
 		return false, err
 	}
-	if len(groups) != 1 || groups[0].Name != mainSelector || len(groups[0].Nodes) == 0 {
+	if len(groups) != 1 || groups[0].Name != selector || len(groups[0].Nodes) == 0 {
 		return false, nil
 	}
 	remaining := p.nodes()
@@ -199,36 +201,39 @@ type coreSettings struct {
 	Tun  struct{ Enable bool }
 }
 
-func (c *core) attachGlobalSelector() error {
+func (c *core) attachGlobalSelector(selector string) error {
+	if selector == "" {
+		return errCoreSelection
+	}
 	var group coreSelector
 	if err := c.request(http.MethodGet, "/proxies/GLOBAL", nil, &group); err != nil {
 		return err
 	}
-	if group.Type != "Selector" || !slices.Contains(group.All, mainSelector) {
+	if group.Type != "Selector" || !slices.Contains(group.All, selector) {
 		return errCoreSelection
 	}
-	if group.Now == mainSelector {
+	if group.Now == selector {
 		return nil
 	}
-	if err := c.setCoreSelector("GLOBAL", mainSelector); err != nil {
+	if err := c.setCoreSelector("GLOBAL", selector); err != nil {
 		return err
 	}
 	var selected coreSelector
 	if err := c.request(http.MethodGet, "/proxies/GLOBAL", nil, &selected); err != nil {
 		return err
 	}
-	if selected.Now != mainSelector {
+	if selected.Now != selector {
 		return errCoreSelection
 	}
 	return nil
 }
 
-func (c *core) setMode(mode string) error {
+func (c *core) setMode(selector, mode string) error {
 	c.writes.Lock()
 	defer c.writes.Unlock()
 	switch mode {
 	case "global":
-		if err := c.attachGlobalSelector(); err != nil {
+		if err := c.attachGlobalSelector(selector); err != nil {
 			return err
 		}
 	case "rule", "direct":
@@ -289,7 +294,7 @@ func (c *core) sampleMemory() {
 	c.memory.Unlock()
 }
 
-func (c *core) state() (map[string]any, error) {
+func (c *core) state(selector string) (map[string]any, error) {
 	var version struct{ Version string }
 	var config coreSettings
 	var stats struct {
@@ -309,7 +314,7 @@ func (c *core) state() (map[string]any, error) {
 	if stats.Memory == 0 {
 		stats.Memory = c.cachedMemory()
 	}
-	selected, groups, provider, err := c.selections()
+	selected, groups, provider, err := c.selections(selector)
 	if err != nil {
 		return nil, err
 	}
@@ -392,10 +397,10 @@ func findCoreGroup(groups []coreGroup, node string) (coreGroup, bool) {
 	return coreGroup{}, false
 }
 
-func (c *core) selectNode(node string) error {
+func (c *core) selectNode(selector, node string) error {
 	c.writes.Lock()
 	defer c.writes.Unlock()
-	selected, groups, _, err := c.selections()
+	selected, groups, _, err := c.selections(selector)
 	if err != nil {
 		return err
 	}
@@ -413,10 +418,10 @@ func (c *core) selectNode(node string) error {
 		}
 	}
 	if !target.active {
-		err = c.setCoreSelector(mainSelector, target.Name)
+		err = c.setCoreSelector(selector, target.Name)
 	}
 	if err == nil {
-		now, _, _, verifyErr := c.selections()
+		now, _, _, verifyErr := c.selections(selector)
 		if verifyErr == nil && now == node {
 			return nil
 		}
@@ -424,7 +429,7 @@ func (c *core) selectNode(node string) error {
 		if !target.active {
 			for _, group := range groups {
 				if group.active && group.Selected != "" {
-					if undo := c.setCoreSelector(mainSelector, group.Name); undo != nil {
+					if undo := c.setCoreSelector(selector, group.Name); undo != nil {
 						return err
 					}
 				}
@@ -455,8 +460,8 @@ func escapedCoreName(name string) string {
 	return url.PathEscape(name)
 }
 
-func (c *core) delay(node string) (int, error) {
-	_, groups, _, err := c.selections()
+func (c *core) delay(selector, node string) (int, error) {
+	_, groups, _, err := c.selections(selector)
 	if err != nil {
 		return 0, err
 	}

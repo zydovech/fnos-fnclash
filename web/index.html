@@ -180,7 +180,7 @@
       <div class="table" id="preview-table"></div>
     </section>
     <section class="details" aria-label="服务信息">
-      <button id="copy-ip" title="复制网关及 DNS 地址" aria-label="复制内网 IP"><svg aria-hidden="true"><use href="#network"/></svg><span>网关</span><b id="ip">192.168.31.2</b><svg aria-hidden="true"><use href="#copy"/></svg></button>
+      <button id="copy-ip" title="复制网关及 DNS 地址" aria-label="复制内网 IP" disabled><svg aria-hidden="true"><use href="#network"/></svg><span>网关</span><b id="ip">–</b><svg aria-hidden="true"><use href="#copy"/></svg></button>
       <button data-page="tools"><svg aria-hidden="true"><use href="#shield"/></svg>TUN<b id="tun">–</b></button>
       <button data-page="tools" title="面板运行时间"><svg aria-hidden="true"><use href="#clock"/></svg><span>面板运行</span><b id="uptime">–</b></button>
       <button data-page="tools"><svg aria-hidden="true"><use href="#chip"/></svg><span>内存</span><b id="memory">–</b></button>
@@ -213,11 +213,13 @@
       <h2>常用工具</h2>
       <button data-page="rules" class="tool"><svg><use href="#split"/></svg>分流规则<small id="tools-rules"></small><svg><use href="#next"/></svg></button>
       <button data-page="flows" class="tool"><svg><use href="#live"/></svg>实时连接<small id="tools-flows"></small><svg><use href="#next"/></svg></button>
+      <button class="tool" id="check-update"><svg><use href="#sync"/></svg>检查更新<small id="update-hint"></small><svg><use href="#next"/></svg></button>
       <button class="tool" id="theme"><svg><use href="#moon"/></svg>深色模式<small></small><span class="toggle"></span></button>
     </section>
     <section class="surface">
       <h2>本地服务 <span id="core-status">–</span></h2>
-      <div class="pair">网关与 DNS<b>192.168.31.2</b></div>
+      <div class="pair">应用版本<b id="tools-app">–</b></div>
+      <div class="pair">网关与 DNS<b id="tools-gateway">–</b></div>
       <div class="pair">内核版本<b id="tools-core">–</b></div>
       <div class="pair">TUN<b id="tools-tun">–</b></div>
       <div class="pair">应用内存<b id="app-memory">–</b></div>
@@ -249,7 +251,7 @@
     </div>
     <div id="rule-form" hidden>
       <label>域名<input type="text" id="domain" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="example.org" maxlength="253"></label>
-      <label>策略<select id="action"><option value="DIRECT">直连</option><option value="IKUUU">海外代理</option></select></label>
+      <label>策略<select id="action"><option value="DIRECT">直连</option><option id="proxy-policy" value="Proxy">海外代理</option></select></label>
     </div>
     <p class="hint" id="explain"></p>
     <p id="form-error" role="alert" hidden></p>

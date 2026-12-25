@@ -22,17 +22,19 @@
 
 「工具」中的「分流规则」支持查看内核规则和管理最多 64 条域名后缀规则。自定义规则按列表顺序生效，优先级低于局域网和国内直连规则，高于海外规则。启用订阅、更换使用中的链接或修改规则会重载内核。正常使用无需编辑系统文件。
 
+「工具」中的「检查更新」会按需向公开仓库 [zydovech/fnos-fnclash](https://github.com/zydovech/fnos-fnclash/releases) 查询最新正式版（不会在后台自动联网检查）。发现新版本并确认更新后，服务端会校验 `SHA256SUMS.txt`、安装包 `manifest` 与内部 `app.tgz` 校验和、x86-64 ELF 格式及新程序 `-version` 自检，通过后原子写入 `$TRIM_PKGVAR/updates/lan31`（保留 `.prev` 备份）并平滑重启面板进程，不影响 Mihomo 旁路由转发。后续若通过飞牛应用中心安装更高版本的 `.fpk`，启动脚本会自动切回应用包内置程序并清理旧的自更新副本。
+
 ## 维护
 
 此包为 x86-64 环境制作，需要支持统一网关的 fnOS。应用以专用用户 lan31 运行，接收请求的套接字为 `$TRIM_APPDEST/app.sock`。服务校验内核提供的本地进程身份、飞牛管理员标记和用户编号。面板数据和管理操作都要携带与当前管理员绑定的防伪令牌。应用重启后请从飞牛重新打开。页面和接口只从本地应用包加载，浏览器没有通用的内核管理接口。
 
 飞牛统一网关仍需保留内部路由。桌面端校验同源飞牛桌面窗口。HTTP 下若缺少请求上下文，需要保留桌面首页的 Referer。移动端根据官方 SDK 使用的 FNAppVer 标识返回引导凭据。此凭据不能读取面板数据或修改设置。前端只在顶层 WebView 检测到飞牛 App 的原生接口后才请求管理凭据。只有飞牛网关确认管理员会话，面板才会加载。平台信息和应用信息只用于后台同步主题，两者都无法读取或响应超时时，界面跟随系统外观。管理凭据交换时校验管理员身份、飞牛客户端版本、引导凭据与请求来源。缺少 App 接口、登录失效和网关故障会分别提示。浏览器入口限制无法对客户端做硬件或签名认证，身份鉴别由飞牛网关和应用的管理员校验负责。
 
-安装包不包含订阅地址、密钥、控制目录或 Docker 镜像。首次接入需单独配置 Mihomo。控制目录 `/vol2/lan31-control` 由应用用户持有，模式 0700。内核的管理套接字免密，不能把目录或文件共享给其他用户。配置文件使用 0600 权限。卸载重装可能分配新的 UID，需核对目录和配置文件属主，不能放开目录权限。
+安装包不包含订阅地址、密钥、控制目录或 Docker 镜像。首次接入需单独配置 Mihomo。控制目录默认使用 `$TRIM_PKGVAR/control`，也可以在 `$TRIM_PKGVAR/env` 中通过 `PANEL_DIR=/path/to/control` 指定已有目录，并通过可选的 `GATEWAY_IP=<网关地址>`（或在 `config.yaml` 的 `x-lan31.gateway` 中设置）在面板中展示并一键复制网关与 DNS 地址。控制目录需由应用用户持有，模式 0700。内核的管理套接字免密，不能把目录或文件共享给其他用户。配置文件使用 0600 权限。卸载重装可能分配新的 UID，需核对目录和配置文件属主，不能放开目录权限。
 
-原项目保留现有的外部网络和状态卷。额外挂载整个控制目录到 `/root/.config/mihomo/panel`，使用 `-d /root/.config/mihomo -f /root/.config/mihomo/panel/config.yaml`。该配置使用 `external-controller-unix: ./panel/core.sock` 和 `profile.store-selected: true`。不需要开放 9090 端口。文件替换是原子的，单独挂载配置文件会让内核继续读旧版本。
+原项目保留现有的外部网络和状态卷。额外挂载整个控制目录到 `/root/.config/mihomo/panel`，使用 `-d /root/.config/mihomo -f /root/.config/mihomo/panel/config.yaml`。该配置使用 `external-controller-unix: ./panel/core.sock` 和 `profile.store-selected: true`，应用会自动识别 `proxy-groups` 中的首个 `select` 主策略组。不需要开放 9090 端口。文件替换是原子的，单独挂载配置文件会让内核继续读旧版本。
 
-运行时使用 `/vol2/lan31-control/config.yaml`。升级多订阅前的原始文件在同目录 `config.yaml.before-profiles`。如需回退到 1.0.1，要先保存后续修改，再把该备份恢复为权限和属主不变的 `config.yaml`，并让内核重新加载。最近一次配置写入前的快照在同目录 `config.yaml.last-good`。迁移前的原文件和备份在 `我的文件/Docker/mihomo-lan31`，包括 `config.before-lan31.bak` 和 `docker-compose.before-lan31.bak`。配置和备份中含有订阅凭据，不应公开或加入源码仓库。迁移后原项目目录内的旧 config.yaml 不再用于启动。
+运行时使用控制目录下的 `config.yaml`。升级多订阅前的原始文件在同目录 `config.yaml.before-profiles`。如需回退，要先保存后续修改，再把该备份恢复为权限和属主不变的 `config.yaml`，并让内核重新加载。最近一次配置写入前的快照在同目录 `config.yaml.last-good`。迁移前请在原 Docker Compose 项目目录中自行保留原配置和 Compose 文件备份。配置和备份中含有订阅凭据，不应公开或加入源码仓库。迁移后原项目目录内的旧 `config.yaml` 不再用于启动。
 
 若要撤销接入，先保存面板启用后需要保留的改动，核实迁移备份与原始文件，再恢复原 Compose 文件和原配置，在原项目内重新构建。保留外部网络和数据卷。恢复后验证 DNS、国内直连和海外出口。仅停止或卸载管理应用无须撤销接入。
 
@@ -40,23 +42,23 @@
 
 | 目录 | 内容 |
 | --- | --- |
-| [server/](server/) | Go 服务和测试。入口在 `main.go`，飞牛会话与页面访问在 `gateway.go`，管理接口在 `api.go`，Mihomo 通信在 `core.go`。 |
+| [server/](server/) | Go 服务和测试。入口在 `main.go`，飞牛会话与页面访问在 `gateway.go`，管理接口在 `api.go`，Mihomo 通信在 `core.go`，发布检查与自更新在 `update.go`。 |
 | [web/](web/) | 桌面和手机共用的页面与脚本。`assets.go` 列出打包资源，前端测试放在 [web/tests/](web/tests/)。 |
 | [fpk/](fpk/) | 飞牛安装清单、入口图标、权限配置和启停脚本。 |
-| [scripts/](scripts/) | 构建飞牛安装包的脚本。 |
+| [scripts/](scripts/) | 构建并清理归档属主元数据的飞牛打包脚本。 |
 | [licenses/](licenses/) | 随应用分发的第三方许可和声明。 |
 
 ## 构建与测试
 
 图标取自 [FlClash 的应用图标](https://github.com/concord-net/FlClash/blob/dc3f620159197a3bfeb99f6d70185266d314de42/assets_source/images/icon/app.svg)，保留原始矢量文件 `web/icon.svg` 和上游许可 [LICENSE.FlClash](licenses/LICENSE.FlClash)。飞牛安装包和入口使用该图标的 64 和 256 像素 PNG。FnClash 是独立的飞牛管理应用。
 
-在仓库根目录运行以下命令。构建需要 Go 1.24.3 或更高版本和飞牛官方 fnpack 1.3.4。通过 [飞牛开发文档](https://developer.fnnas.com/docs/cli/fnpack/) 获取打包工具，核对来源和校验值。安装包为自用未签名版本，无需发布到应用中心。
+在仓库根目录运行以下命令。构建需要 Go 1.24.3 或更高版本、Python 3 和飞牛官方 fnpack 1.3.4。通过 [飞牛开发文档](https://developer.fnnas.com/docs/cli/fnpack/) 获取打包工具，核对来源和校验值。打包脚本会自动注入版本号并将 `.fpk` 与内部 `app.tgz` 的 tar 属主统一规整为 `root:root`，避免泄露构建机用户名。安装包为未签名版本，无需发布到应用中心。
 
 ```sh
 FNPACK=/absolute/path/to/fnpack ./scripts/build.sh
 ```
 
-安装包和 SHA-256 校验文件写入 `dist/`。Go 编译时直接嵌入网页资源，无需预先安装前端测试依赖。
+安装包（`dist/FnClash-<version>-x86_64.fpk`）和 SHA-256 校验文件写入 `dist/`。Go 编译时直接嵌入网页资源，无需预先安装前端测试依赖。
 
 ### 运行测试
 

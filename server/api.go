@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime/metrics"
 	"slices"
 	"time"
@@ -22,6 +23,26 @@ func panelMemory() uint64 {
 	return samples[0].Value.Uint64() - samples[1].Value.Uint64()
 }
 
+func (a *panel) getUpdater() *updater {
+	if a.updater == nil {
+		a.updater = newUpdater()
+	}
+	return a.updater
+}
+
+func (a *panel) canSelfUpdate() bool {
+	return a.updateDir != "" && filepath.IsAbs(a.updateDir)
+}
+
+func (a *panel) effectiveGateway(cfg *config) string {
+	if cfg != nil {
+		if g := cleanGateway(cfg.Control.Gateway); g != "" {
+			return g
+		}
+	}
+	return cleanGateway(a.gateway)
+}
+
 func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 	h := r.Header
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -32,6 +53,15 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if r.Method == "GET" {
+		if path == "/api/update" {
+			info, err := a.getUpdater().check(r.Context(), a.canSelfUpdate())
+			if err != nil {
+				fail(502, err.Error())
+				return
+			}
+			respond(200, info)
+			return
+		}
 		a.mu.RLock()
 		defer a.mu.RUnlock()
 		var data any
@@ -43,9 +73,14 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 				fail(503, configStatus(e))
 				return
 			}
-			s, e := a.core.state()
+			s, e := a.core.state(cfg.selector)
 			if e == nil {
 				cfg.describe(s)
+				s["appVersion"] = a.getUpdater().currentVersion()
+				s["canSelfUpdate"] = a.canSelfUpdate()
+				if gw := a.effectiveGateway(cfg); gw != "" {
+					s["gateway"] = gw
+				}
 				s["appMemory"] = panelMemory()
 				s["uptime"] = int64(time.Since(startedAt).Seconds())
 			}
@@ -78,6 +113,31 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32768))
 	dec.DisallowUnknownFields()
 	parse := func(v any) bool { return dec.Decode(v) == nil && dec.Decode(new(json.RawMessage)) == io.EOF }
+	if path == "/api/update" {
+		var input struct{ Version string }
+		if !parse(&input) || input.Version == "" {
+			fail(400, "缺少目标版本号。")
+			return
+		}
+		a.mu.Lock()
+		target, err := a.getUpdater().apply(r.Context(), a.updateDir, input.Version)
+		a.mu.Unlock()
+		if err != nil {
+			fail(502, err.Error())
+			return
+		}
+		respond(200, map[string]any{"ok": true, "version": input.Version, "restarting": true})
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		if a.restartFn != nil {
+			go func() {
+				time.Sleep(150 * time.Millisecond)
+				_ = a.restartFn(target)
+			}()
+		}
+		return
+	}
 	if path == "/api/delay" {
 		var input struct{ ID, Node string }
 		if !parse(&input) {
@@ -91,7 +151,7 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 			fail(409, "请刷新配置。")
 			return
 		}
-		ms, err := a.core.delay(input.Node)
+		ms, err := a.core.delay(cfg.selector, input.Node)
 		if err != nil {
 			fail(502, "延迟测试失败。")
 			return
@@ -121,13 +181,13 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 			fail(409, "请刷新配置后重新选择。")
 			return
 		}
-		if a.core.selectNode(input.Node) != nil {
+		if a.core.selectNode(cfg.selector, input.Node) != nil {
 			fail(409, "节点不可用，请刷新后重新选择。")
 			return
 		}
 	case "/api/mode":
 		var input struct{ Mode string }
-		if !parse(&input) || a.core.setMode(input.Mode) != nil {
+		if !parse(&input) || a.core.setMode(cfg.selector, input.Mode) != nil {
 			fail(409, "切换模式失败，请刷新后检查。")
 			return
 		}
@@ -149,7 +209,7 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 				fail(409, "配置已发生变化，请刷新。")
 				return
 			}
-			selected, _, _, e := a.core.selections()
+			selected, _, _, e := a.core.selections(cfg.selector)
 			if e != nil {
 				fail(503, "内核暂不可用。")
 				return
@@ -163,7 +223,7 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 			}
 			var selected string
 			if input.Action == "activate" {
-				selected, _, _, err = a.core.selections()
+				selected, _, _, err = a.core.selections(cfg.selector)
 				if err != nil {
 					fail(503, "内核暂不可用。")
 					return
@@ -178,7 +238,7 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 			}
 			err = cfg.updateRules(input.Rules)
 			if err == nil {
-				selected, _, _, e := a.core.selections()
+				selected, _, _, e := a.core.selections(cfg.selector)
 				if e != nil {
 					fail(503, "内核暂不可用。")
 					return

@@ -9,13 +9,14 @@ const host = window.lan31Host;
 const homeTitle = document.title;
 const el = (id) => document.getElementById(id);
 const modes = { rule: '规则分流', direct: '全局直连', global: '全局代理' };
-const policies = { IKUUU: '海外代理', DIRECT: '直连', REJECT: '拒绝' };
+const basePolicies = { DIRECT: '直连', REJECT: '拒绝' };
 const dialog = document.querySelector('dialog');
 const nav = document.querySelector('nav');
 let section = 'home';
 let state;
 let online = false;
 let pending = false;
+let checkingUpdate = false;
 let paused = false;
 let flows = [];
 let rules = null;
@@ -25,6 +26,13 @@ let pollTimer;
 let toastTimer;
 let reading;
 let commitForm;
+let allowOfflineForm = false;
+
+function policyName(key) {
+  if (Object.hasOwn(basePolicies, key)) return basePolicies[key];
+  if (state?.selector && key === state.selector) return '海外代理';
+  return key;
+}
 
 function element(tag, className, text) {
   const item = document.createElement(tag);
@@ -134,6 +142,8 @@ function controls() {
   });
   el('migrate').disabled = pending || !online;
   el('create').disabled ||= state?.overrides.length >= 64;
+  el('copy-ip').disabled = !state?.gateway;
+  el('check-update').disabled = pending || checkingUpdate;
   el('retry').disabled = pending;
   el('submit').disabled = pending;
   el('cancel').disabled = pending;
@@ -272,6 +282,7 @@ function displaySelection() {
 
 function home(changed) {
   if (changed('nodes','mode','selected')) displaySelection();
+  el('ip').textContent = state.gateway || '未配置';
   el('uptime').textContent = runtime(state.uptime);
   el('count').textContent = state.connections;
   el('tun').textContent = tunLabel();
@@ -364,7 +375,7 @@ function renderSlots() {
 function renderCustom() {
   const items = state.overrides.map(({ domain, policy }, i) => {
     const row = element('div', 'list-row');
-    row.append(element('strong', '', domain), element('span', 'policy', policies[policy] || policy),
+    row.append(element('strong', '', domain), element('span', 'policy', policyName(policy)),
       button('icon', '编辑 ' + domain, () => changeRule(i), 'edit'),
       button('icon danger', '删除 ' + domain, () => changeRule(i, true), 'trash'));
     return row;
@@ -380,7 +391,7 @@ function matches(filter, fields) {
 
 function targetName(flow) {
   const key = flow.chain?.split(' / ')[0];
-  return Object.hasOwn(policies, key) ? policies[key] : key || '–';
+  return policyName(key) || '–';
 }
 
 function table(target, items, detailed) {
@@ -434,19 +445,19 @@ function renderFlows() {
 
 function renderRules() {
   if (!rules) return;
-  const items = rules.filter(r => matches('rule-filter', [r.type, r.payload, r.proxy, policies[r.proxy]]));
+  const items = rules.filter(r => matches('rule-filter', [r.type, r.payload, r.proxy, policyName(r.proxy)]));
   const rows = items.map(rule => {
     const row = element('div', 'list-row');
     const target = element('div');
     target.append(element('strong', '', rule.payload || '其他地址'), element('small', '', rule.type));
-    row.append(target, element('span', 'policy', policies[rule.proxy] || rule.proxy));
+    row.append(target, element('span', 'policy', policyName(rule.proxy)));
     return row;
   });
   el('rule-stats').textContent = rows.length + ' / ' + rules.length;
   el('rule-list').replaceChildren(...(rows.length ? rows : [empty('没有匹配的规则')]));
 }
 
-function openForm(title, label, hint, kind, commit) {
+function openForm(title, label, hint, kind, commit, offlineAllowed = false) {
   dialog.querySelector('form').reset();
   el('caption').textContent = title;
   el('submit').textContent = label;
@@ -455,6 +466,7 @@ function openForm(title, label, hint, kind, commit) {
   el('rule-form').hidden = kind !== 'rule';
   el('form-error').hidden = true;
   commitForm = commit;
+  allowOfflineForm = offlineAllowed;
   if (host) {
     history.pushState({page:section, sheet:true}, '');
     el('caption').autofocus = true;
@@ -545,6 +557,7 @@ function changeRule(index, deleting = false) {
   const original = state.overrides;
   const rule = original[index];
   const title = deleting ? '删除 ' + rule.domain + '？' : rule ? '编辑规则' : '添加规则';
+  el('proxy-policy').value = state.selector || 'Proxy';
   openForm(title, deleting ? '删除' : '保存', '更改规则将重载配置，连接可能短暂中断，出站模式将恢复为规则。', deleting ? '' : 'rule', () => {
     if (JSON.stringify(original) !== JSON.stringify(state.overrides)) {
       return formError('规则已发生变化，请关闭后重新确认。');
@@ -574,24 +587,30 @@ function stopReading() {
 
 
 async function mutate(endpoint, payload, success) {
-  if (pending || !online || state.needsMigration && endpoint !== 'migrate') return;
+  const updating = endpoint === 'update';
+  if (pending || (!updating && (!online || state.needsMigration && endpoint !== 'migrate'))) return;
   pending = true;
   stopReading();
   controls();
   el('form-error').hidden = true;
   const submitLabel = el('submit').textContent;
-  if (dialog.open) el('submit').textContent = '处理中…';
+  if (dialog.open) el('submit').textContent = updating ? '更新中…' : '处理中…';
   if (endpoint === 'refresh') {
     el('refresh').setAttribute('aria-busy','true');
     el('quick-refresh').setAttribute('aria-busy','true');
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 95000);
+  let restarting = false;
   try {
     const response = await request(endpoint, payload, controller.signal);
     if (dialog.open) dialog.close();
     if (endpoint === 'delay') delays.set(payload.node, response.delay + ' ms');
-    else {
+    else if (updating) {
+      restarting = true;
+      toast(success);
+      setTimeout(() => { try { window.location.reload(); } catch {} }, 1500);
+    } else {
       rules = null;
       if (['subscription','refresh'].includes(endpoint)) delays.clear();
       toast(success);
@@ -607,9 +626,11 @@ async function mutate(endpoint, payload, success) {
     el('refresh').removeAttribute('aria-busy');
     el('quick-refresh').removeAttribute('aria-busy');
     pending = false;
-    if (section === 'nodes' && endpoint === 'delay') renderGroups();
-    controls();
-    poll();
+    if (!restarting) {
+      if (section === 'nodes' && endpoint === 'delay') renderGroups();
+      controls();
+      poll();
+    }
   }
 }
 
@@ -621,6 +642,7 @@ function tunLabel() {
 function renderPage(before) {
   const changed = (...keys) => !before || keys.some(k => JSON.stringify(state[k]) !== JSON.stringify(before[k]));
   el('version').textContent = state.version || '–';
+  el('proxy-policy').value = state.selector || 'Proxy';
   el('migration').hidden = !state.needsMigration;
   if (before && changed('active','updated')) delays.clear();
   if (section === 'home') home(changed);
@@ -631,6 +653,8 @@ function renderPage(before) {
     rules = null;
   }
   if (section === 'tools') {
+    el('tools-app').textContent = state.appVersion ? 'v' + String(state.appVersion).replace(/^v/i, '') : '–';
+    el('tools-gateway').textContent = state.gateway || '未配置';
     el('app-memory').textContent = state.appMemory > 0 ? amount(state.appMemory) : '–';
     el('core-memory').textContent = state.memory > 0 ? amount(state.memory) : '–';
     el('tools-core').textContent = 'Mihomo ' + state.version;
@@ -679,7 +703,7 @@ async function poll() {
       samples = [];
       previous = null;
       drawTraffic();
-      if (dialog.open) formError('连接已中断，请恢复后再试。');
+      if (dialog.open && !allowOfflineForm) formError('连接已中断，请恢复后再试。');
     }
     controls();
   } finally {
@@ -827,8 +851,9 @@ el('collapse').onclick = () => {
 document.querySelectorAll('[data-mode]').forEach(b => { b.onclick = () => chooseMode(b.dataset.mode); });
 document.querySelectorAll('[data-out]').forEach(b => { b.onclick = () => { outbound = b.dataset.out; renderFlows(); }; });
 el('copy-ip').onclick = async () => {
+  if (!state?.gateway) return;
   try {
-    await navigator.clipboard.writeText(el('ip').textContent);
+    await navigator.clipboard.writeText(state.gateway);
     toast('已复制内网 IP');
   } catch {
     const selection = window.getSelection();
@@ -837,6 +862,44 @@ el('copy-ip').onclick = async () => {
     else toast('已选中内网 IP，请手动复制。');
   }
 };
+async function checkForUpdate() {
+  if (pending || checkingUpdate) return;
+  checkingUpdate = true;
+  el('update-hint').textContent = '检查中…';
+  controls();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 16000);
+  try {
+    const info = await request('update', null, controller.signal);
+    if (!info.available) {
+      el('update-hint').textContent = '已是最新';
+      toast('当前已是最新版本（v' + String(info.current || '').replace(/^v/i, '') + '）');
+      return;
+    }
+    el('update-hint').textContent = '发现 v' + info.latest;
+    const summary = info.notes ? info.notes.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 3).join(' ') : '';
+    const detail = `当前版本 v${String(info.current || '').replace(/^v/i, '')}，最新版本 v${info.latest}。` +
+      (summary ? ' ' + summary : '') +
+      (info.canApply
+        ? ' 确认后将校验 SHA-256 与安装包清单并重启面板，旁路由转发不受影响。'
+        : ' 当前环境未启用应用内自更新，请从 GitHub Releases 下载最新安装包并通过飞牛应用中心升级。');
+    if (!info.canApply) {
+      openForm('发现新版本 v' + info.latest, '知道了', detail, '', () => dialog.close(), true);
+      return;
+    }
+    openForm('更新到 v' + info.latest + '？', '立即更新', detail, '', () => {
+      mutate('update', { version: info.latest }, '已更新到 v' + info.latest + '，正在重启应用…');
+    }, true);
+  } catch (e) {
+    el('update-hint').textContent = '';
+    toast(controller.signal.aborted ? '检查更新超时，请稍后重试。' : e.message);
+  } finally {
+    clearTimeout(timer);
+    checkingUpdate = false;
+    controls();
+  }
+}
+el('check-update').onclick = checkForUpdate;
 el('migrate').onclick = () => openForm('启用全部节点？','启用',
   '将取消地区筛选，保留当前节点和分流规则。重载期间连接可能短暂中断，不会自动测速或切换。','',
   () => mutate('migrate', {}, '已启用全部节点'));
@@ -849,10 +912,11 @@ dialog.addEventListener('close', () => {
   if (host && history.state?.sheet) history.back();
   dialog.querySelector('form').reset();
   commitForm = null;
+  allowOfflineForm = false;
 });
 dialog.querySelector('form').onsubmit = e => {
   e.preventDefault();
-  if (!online) return formError('连接已中断，请稍后再试。');
+  if (!online && !allowOfflineForm) return formError('连接已中断，请稍后再试。');
   commitForm?.();
 };
 el('pause').onclick = () => {

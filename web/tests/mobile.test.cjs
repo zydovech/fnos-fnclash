@@ -48,12 +48,15 @@ async function open(t, bridge) {
     }
     if (name.startsWith('api/')) {
       calls.push(name);
-      if (name === 'api/subscription' && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
-        submissions.push(request.postDataJSON());
-        return route.fulfill({json:{ok:true}});
+      if ((name === 'api/subscription' || name === 'api/update') && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
+        submissions.push({endpoint:name, ...request.postDataJSON()});
+        return route.fulfill({json:{ok:true, version:'1.3.1', restarting:name === 'api/update'}});
       }
       if (request.method() !== 'GET' || request.headers()['x-lan31-csrf'] !== 'window-token') {
         return route.fulfill({status:403});
+      }
+      if (name === 'api/update') {
+        return route.fulfill({json:{current:'1.3.0', latest:'1.3.1', available:true, canApply:true, notes:'修复问题'}});
       }
       return route.fulfill({json:name === 'api/state' ? state : []});
     }
@@ -201,4 +204,18 @@ test('HTTP subscriptions show a warning and both transports submit only encrypte
     assert(payload.sealed && !payload.url);
     assert.doesNotMatch(JSON.stringify(payload), /feeds\.example|private-token/);
   }
+});
+
+test('updates are checked only on demand and require confirmation before applying', async t => {
+  const {page, calls, submissions} = await open(t, 'working');
+  await page.getByText('Sample node', {exact:true}).first().waitFor();
+  assert(!calls.includes('api/update'), 'Must not check GitHub updates automatically on launch');
+  await page.locator('nav [data-page=tools]').tap();
+  await page.locator('#check-update').tap();
+  const sheet = page.getByRole('dialog');
+  await sheet.waitFor();
+  assert(await sheet.getByRole('heading', {name:/1\.3\.1/}).isVisible());
+  await sheet.getByRole('button', {name:'立即更新', exact:true}).tap();
+  await sheet.waitFor({state:'hidden'});
+  assert.deepEqual(submissions, [{endpoint:'api/update', version:'1.3.1'}]);
 });

@@ -31,10 +31,25 @@ type profile struct {
 
 type panelSettings struct {
 	Active    string     `yaml:"active"`
+	Gateway   string     `yaml:"gateway,omitempty"`
 	Profiles  []profile  `yaml:"profiles"`
 	Overrides []override `yaml:"overrides"`
 	OtherURL  string     `yaml:"other-url,omitempty"`
 	OtherPath string     `yaml:"other-path,omitempty"`
+}
+
+func cleanGateway(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || len(v) > 64 || strings.IndexFunc(v, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return ""
+	}
+	if _, err := netip.ParseAddr(v); err == nil {
+		return v
+	}
+	if domainOK(strings.ToLower(v)) {
+		return v
+	}
+	return ""
 }
 
 func (cfg *config) find(id string) *profile {
@@ -46,10 +61,7 @@ func (cfg *config) find(id string) *profile {
 	return nil
 }
 
-func sourceName(raw, path string) string {
-	if strings.HasSuffix(path, "/ikuuu-online.yaml") {
-		return "iKuuu"
-	}
+func sourceName(raw string) string {
 	return hostName(raw)
 }
 
@@ -60,8 +72,8 @@ func (cfg *config) initProfiles() error {
 		if m.Active != "" && m.Active != "primary" && m.Active != "backup" {
 			return errFormat
 		}
-		active := profile{ID: "p0", Name: sourceName(p.URL, p.Path), URL: p.URL, Path: p.Path}
-		inactive := profile{ID: "p1", Name: sourceName(m.OtherURL, m.OtherPath), URL: m.OtherURL, Path: m.OtherPath}
+		active := profile{ID: "p0", Name: sourceName(p.URL), URL: p.URL, Path: p.Path}
+		inactive := profile{ID: "p1", Name: sourceName(m.OtherURL), URL: m.OtherURL, Path: m.OtherPath}
 		if m.Active == "backup" {
 			active.ID, inactive.ID = "p1", "p0"
 		}
@@ -109,6 +121,7 @@ func (cfg *config) describe(s map[string]any) {
 	s["profiles"] = list
 	s["active"] = cfg.Control.Active
 	s["overrides"] = cfg.Control.Overrides
+	s["selector"] = cfg.selector
 	s["needsMigration"] = cfg.legacy
 	s["publicKey"] = publicKey()
 }
@@ -122,7 +135,7 @@ func (cfg *config) migrate(selected string) error {
 	if old.Decode(&groups) != nil || len(groups) != 3 {
 		return errFormat
 	}
-	expected := map[string]bool{mainSelector: true, "新加坡": true, "美国": true}
+	expected := map[string]bool{cfg.selector: true, "新加坡": true, "美国": true}
 	for _, g := range groups {
 		if !expected[g.Name] || g.Type != "select" {
 			return errFormat
@@ -130,7 +143,7 @@ func (cfg *config) migrate(selected string) error {
 		delete(expected, g.Name)
 	}
 	var flat yaml.Node
-	if err := flat.Encode([]map[string]any{{"name": mainSelector, "type": "select", "use": []string{"subscription"}, "empty-fallback": "REJECT"}}); err != nil {
+	if err := flat.Encode([]map[string]any{{"name": cfg.selector, "type": "select", "use": []string{"subscription"}, "empty-fallback": "REJECT"}}); err != nil {
 		return errFormat
 	}
 	p := cfg.Providers["subscription"]

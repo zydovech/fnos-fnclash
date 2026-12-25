@@ -30,7 +30,7 @@ func TestGatewayPolicy(t *testing.T) {
 		{"/api/refresh", "POST", "true", "https://nas.test", "", "{}", true, 403},
 		{"/api/subscription", "POST", "true", "http://nas.test", "1", `{"action":"save","slot":"primary","url":"https://evil.test"}`, true, 400},
 		{"/api/subscription", "POST", "true", "https://nas.test", "1", `{"action":"save","slot":"primary","url":"https://127.0.0.1/x"}`, true, 400},
-		{"/api/overrides", "POST", "true", "https://nas.test", "1", `{"rules":[{"domain":"some.cn","policy":"IKUUU"}]}`, true, 400},
+		{"/api/overrides", "POST", "true", "https://nas.test", "1", `{"rules":[{"domain":"some.cn","policy":"Proxy"}]}`, true, 400},
 		{"/api/overrides", "POST", "true", "https://nas.test", "1", `{"rules":[{"domain":"x.com,REJECT","policy":"DIRECT"}]}`, true, 400},
 		{"/api/overrides", "POST", "true", "https://nas.test", "1", `{"rules":[]}{}`, true, 400},
 		{"/api/configs", "POST", "true", "https://nas.test", "1", "{}", true, 404},

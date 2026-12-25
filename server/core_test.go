@@ -33,10 +33,12 @@ func testCoreSocket(t *testing.T, handler http.HandlerFunc) *core {
 	return newCore(dir)
 }
 
-const testSelectors = `{"proxies":{"IKUUU":{"type":"Selector","now":"SG","all":["SG","US1","US2","JP","普通线路 / A?+ # %","missing","DIRECT","REJECT","alias"]}}}`
+const testSelector = "Proxy"
+
+const testSelectors = `{"proxies":{"Proxy":{"type":"Selector","now":"SG","all":["SG","US1","US2","JP","普通线路 / A?+ # %","missing","DIRECT","REJECT","alias"]}}}`
 
 const legacySelectors = `{"proxies":{
-    "IKUUU":{"type":"Selector","now":"新加坡","all":["新加坡","美国"]},
+    "Proxy":{"type":"Selector","now":"新加坡","all":["新加坡","美国"]},
     "新加坡":{"type":"Selector","now":"SG","all":["SG","missing","DIRECT","REJECT","alias"]},
     "美国":{"type":"Selector","now":"US1","all":["US1","US2"]}
 }}`
@@ -54,11 +56,11 @@ func TestCoreDashboardProjection(t *testing.T) {
 		"/configs": `{"mode":"rule","tun":{"enable":true},"secret":"private"}`,
 		"/connections": `{"downloadTotal":150,"uploadTotal":51,"memory":128,"connections":[
             {"metadata":{"network":"tcp","host":"example.org","sourceIP":"192.0.2.1","processPath":"private"},
-             "start":"2026-01-01T01:02:03Z","upload":1,"download":2,"chains":["SG","IKUUU"],"rule":"Domain"},
+             "start":"2026-01-01T01:02:03Z","upload":1,"download":2,"chains":["SG","Proxy"],"rule":"Domain"},
             {"metadata":{"destinationIP":"192.0.2.2","network":"udp"},"chains":["DIRECT"]}]}`,
 		"/proxies":                        testSelectors,
 		"/providers/proxies/subscription": testProvider,
-		"/rules":                          `{"rules":[{"type":"Domain","payload":"example.org","proxy":"IKUUU","extra":"private"}]}`,
+		"/rules":                          `{"rules":[{"type":"Domain","payload":"example.org","proxy":"Proxy","extra":"private"}]}`,
 	}
 	client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
 		response, ok := data[r.RequestURI]
@@ -69,7 +71,7 @@ func TestCoreDashboardProjection(t *testing.T) {
 		}
 		io.WriteString(w, response)
 	})
-	state, err := client.state()
+	state, err := client.state(testSelector)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,14 +85,14 @@ func TestCoreDashboardProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkCoreJSON(t, flows, `[
-        {"host":"example.org","source":"192.0.2.1","network":"tcp","chain":"SG / IKUUU","rule":"Domain",
+        {"host":"example.org","source":"192.0.2.1","network":"tcp","chain":"SG / Proxy","rule":"Domain",
          "upload":1,"download":2,"start":"2026-01-01T01:02:03Z"},
         {"host":"192.0.2.2","source":"","network":"udp","chain":"DIRECT","rule":"","upload":0,"download":0,"start":""}]`)
 	rules, err := client.rules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkCoreJSON(t, rules, `[{"type":"Domain","payload":"example.org","proxy":"IKUUU"}]`)
+	checkCoreJSON(t, rules, `[{"type":"Domain","payload":"example.org","proxy":"Proxy"}]`)
 }
 
 func checkCoreJSON(t *testing.T, data any, expected string) {
@@ -117,13 +119,13 @@ func TestCoreSelection(t *testing.T) {
 		expected                    []string
 		success                     bool
 	}{
-		{"other region", "JP", testSelectors, "", []string{"IKUUU JP"}, true},
-		{"unlabelled proxy", "普通线路 / A?+ # %", testSelectors, "", []string{"IKUUU 普通线路 / A?+ # %"}, true},
+		{"other region", "JP", testSelectors, "", []string{"Proxy JP"}, true},
+		{"unlabelled proxy", "普通线路 / A?+ # %", testSelectors, "", []string{"Proxy 普通线路 / A?+ # %"}, true},
 		{"unchanged", "SG", testSelectors, "", nil, true},
-		{"no silent success", "JP", testSelectors, "ignore", []string{"IKUUU JP", "IKUUU SG"}, false},
-		{"legacy activation", "US2", legacySelectors, "", []string{"美国 US2", "IKUUU 美国"}, true},
-		{"legacy child selected", "US1", legacySelectors, "", []string{"IKUUU 美国"}, true},
-		{"legacy rollback", "US2", legacySelectors, "parent", []string{"美国 US2", "IKUUU 美国", "美国 US1"}, false},
+		{"no silent success", "JP", testSelectors, "ignore", []string{"Proxy JP", "Proxy SG"}, false},
+		{"legacy activation", "US2", legacySelectors, "", []string{"美国 US2", "Proxy 美国"}, true},
+		{"legacy child selected", "US1", legacySelectors, "", []string{"Proxy 美国"}, true},
+		{"legacy rollback", "US2", legacySelectors, "parent", []string{"美国 US2", "Proxy 美国", "美国 US1"}, false},
 		{"not in current selector", "JP", legacySelectors, "", nil, false},
 		{"empty", "", testSelectors, "", nil, false},
 		{"reject", "REJECT", testSelectors, "", nil, false},
@@ -156,7 +158,7 @@ func TestCoreSelection(t *testing.T) {
 					}
 					group := strings.TrimPrefix(r.URL.Path, "/proxies/")
 					writes = append(writes, group+" "+body.Name)
-					if tt.fail == "parent" && group == "IKUUU" {
+					if tt.fail == "parent" && group == testSelector {
 						w.WriteHeader(400)
 						return
 					}
@@ -171,7 +173,7 @@ func TestCoreSelection(t *testing.T) {
 					w.WriteHeader(404)
 				}
 			})
-			err := client.selectNode(tt.node)
+			err := client.selectNode(testSelector, tt.node)
 			mu.Lock()
 			defer mu.Unlock()
 			if (err == nil) != tt.success || !slices.Equal(writes, tt.expected) {
@@ -189,7 +191,7 @@ func TestCoreMigration(t *testing.T) {
 		{"flat", testSelectors, "SG", true},
 		{"filtered", strings.Replace(testSelectors, `"JP",`, "", 1), "SG", false},
 		{"legacy", legacySelectors, "SG", false},
-		{"empty", `{"proxies":{"IKUUU":{"type":"Selector","now":"REJECT","all":["REJECT"]}}}`, "", false},
+		{"empty", `{"proxies":{"Proxy":{"type":"Selector","now":"REJECT","all":["REJECT"]}}}`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
@@ -202,11 +204,11 @@ func TestCoreMigration(t *testing.T) {
 					t.Errorf("Unexpected request %s", r.RequestURI)
 				}
 			})
-			flat, err := client.groupsFlat()
+			flat, err := client.groupsFlat(testSelector)
 			if err != nil || flat != tc.flat {
 				t.Fatalf("Unexpected migration check %t, error %v", flat, err)
 			}
-			selected, _, _, err := client.selections()
+			selected, _, _, err := client.selections(testSelector)
 			if err != nil || selected != tc.selected {
 				t.Fatalf("Unexpected active proxy %q, error %v", selected, err)
 			}
@@ -223,7 +225,7 @@ func TestCoreManualDelay(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/proxies":
-					json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]coreSelector{"IKUUU": {Type: "Selector", All: []string{name}}}})
+					json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]coreSelector{testSelector: {Type: "Selector", All: []string{name}}}})
 				case "/providers/proxies/subscription":
 					json.NewEncoder(w).Encode(coreProvider{Proxies: []coreNode{{Name: name, Type: "Shadowsocks"}}})
 				default:
@@ -243,7 +245,7 @@ func TestCoreManualDelay(t *testing.T) {
 					io.WriteString(w, `{"delay":123}`)
 				}
 			})
-			d, err := client.delay(name)
+			d, err := client.delay(testSelector, name)
 			if name == "DIRECT" {
 				if err == nil {
 					t.Fatal("A built-in policy was tested")
@@ -312,10 +314,10 @@ func TestCoreMode(t *testing.T) {
 		{"rule", "rule", "DIRECT", false, false, true, true, []string{"PATCH rule"}},
 		{"direct", "direct", "DIRECT", false, false, true, true, []string{"PATCH direct"}},
 		{"unsupported", "random", "DIRECT", true, true, true, false, nil},
-		{"global", "global", "DIRECT", true, true, true, true, []string{"PUT IKUUU", "PATCH global"}},
-		{"global already wired", "global", "IKUUU", true, false, true, true, []string{"PATCH global"}},
+		{"global", "global", "DIRECT", true, true, true, true, []string{"PUT Proxy", "PATCH global"}},
+		{"global already wired", "global", "Proxy", true, false, true, true, []string{"PATCH global"}},
 		{"unavailable group", "global", "DIRECT", false, false, true, false, nil},
-		{"silent selector failure", "global", "DIRECT", true, false, true, false, []string{"PUT IKUUU"}},
+		{"silent selector failure", "global", "DIRECT", true, false, true, false, []string{"PUT Proxy"}},
 		{"silent mode failure", "direct", "DIRECT", true, false, false, false, []string{"PATCH direct"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -330,7 +332,7 @@ func TestCoreMode(t *testing.T) {
 				case "GET /proxies/GLOBAL":
 					groups := []string{"DIRECT"}
 					if tc.available {
-						groups = append(groups, "IKUUU")
+						groups = append(groups, testSelector)
 					}
 					json.NewEncoder(w).Encode(coreSelector{Type: "Selector", Now: selected, All: groups})
 				case "PUT /proxies/GLOBAL":
@@ -359,7 +361,7 @@ func TestCoreMode(t *testing.T) {
 					t.Errorf("Unexpected request %s %s", r.Method, r.RequestURI)
 				}
 			})
-			err := client.setMode(tc.mode)
+			err := client.setMode(testSelector, tc.mode)
 			mu.Lock()
 			defer mu.Unlock()
 			if (err == nil) != tc.success || !slices.Equal(writes, tc.expected) {
@@ -403,7 +405,7 @@ func TestDashboardReadsFirstNonzeroMemorySampleWithoutBlocking(t *testing.T) {
 		}
 	})
 	defer close(stop)
-	state, err := client.state()
+	state, err := client.state(testSelector)
 	if err != nil || state["memory"] != uint64(0) {
 		t.Fatal("Expected initial dashboard while waiting for memory")
 	}
@@ -413,7 +415,7 @@ func TestDashboardReadsFirstNonzeroMemorySampleWithoutBlocking(t *testing.T) {
 	case <-time.After(1500 * time.Millisecond):
 		t.Fatal("Dashboard did not read and close the memory stream")
 	}
-	next, err := client.state()
+	next, err := client.state(testSelector)
 	if err != nil || next["memory"] != uint64(3456789) {
 		t.Fatalf("Unexpected memory sample %v, error %v", next["memory"], err)
 	}
