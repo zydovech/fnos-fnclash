@@ -37,7 +37,7 @@ proxy-providers:
     path: ./providers/primary.yaml
     health-check: {enable: false}
 proxy-groups:
-  - {name: IKUUU, type: select, proxies: [新加坡, 美国]}
+  - {name: Proxy, type: select, proxies: [新加坡, 美国]}
   - {name: 新加坡, type: select, use: [subscription], filter: ^SG, empty-fallback: REJECT}
   - {name: 美国, type: select, use: [subscription], filter: ^US, empty-fallback: REJECT}
 rules:
@@ -107,7 +107,7 @@ func TestMihomoIntegration(t *testing.T) {
 	app := &panel{dir: dir, core: newCore(dir)}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		_, groups, _, err := app.core.selections()
+		_, groups, _, err := app.core.selections("Proxy")
 		if err == nil && len(groups) > 0 && groups[0].Selected == "SG1 Main" {
 			break
 		}
@@ -116,7 +116,7 @@ func TestMihomoIntegration(t *testing.T) {
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
-	state, err := app.core.state()
+	state, err := app.core.state("Proxy")
 	if err != nil || state["selected"] != "SG1 Main" || state["mode"] != "rule" {
 		t.Fatalf("Unexpected state %v, error %v", state, err)
 	}
@@ -151,7 +151,7 @@ func TestMihomoIntegration(t *testing.T) {
 	}
 	checkSelection := func(selection string) {
 		t.Helper()
-		current, groups, _, err := app.core.selections()
+		current, groups, _, err := app.core.selections("Proxy")
 		if err != nil || current != selection || len(groups) != 1 {
 			t.Fatalf("Unexpected selection %q, want %q, error %v", current, selection, err)
 		}
@@ -165,7 +165,7 @@ func TestMihomoIntegration(t *testing.T) {
 	api("POST", "select", `{"id":"other","node":"US2 Main"}`, 409)
 	for _, mode := range []string{"global", "direct", "rule"} {
 		api("POST", "mode", fmt.Sprintf(`{"mode":"%s"}`, mode), 200)
-		state, err := app.core.state()
+		state, err := app.core.state("Proxy")
 		if err != nil || state["mode"] != mode {
 			t.Fatalf("Mode switch failed: %s", mode)
 		}
@@ -185,7 +185,7 @@ func TestMihomoIntegration(t *testing.T) {
 		return cfg
 	}
 	cfg := load()
-	cfg.Rules = []string{"DOMAIN-SUFFIX,example.org,IKUUU", "MATCH,DIRECT"}
+	cfg.Rules = []string{"DOMAIN-SUFFIX,example.org,Proxy", "MATCH,DIRECT"}
 	cfg.find("p0").Selected = "US2 Main"
 	if err := app.commit(cfg, true); err != nil {
 		t.Fatal(err)

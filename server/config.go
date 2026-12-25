@@ -31,6 +31,7 @@ type config struct {
 	Providers map[string]*provider `yaml:"proxy-providers"`
 	Rules     []string             `yaml:"rules"`
 	Control   panelSettings        `yaml:"x-lan31"`
+	selector  string
 	legacy    bool
 	migrating bool
 	Other     map[string]yaml.Node `yaml:",inline"`
@@ -38,6 +39,41 @@ type config struct {
 }
 
 var errFormat = errors.New("配置已发生变化，请先检查原始配置。")
+
+func isReservedPolicy(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "", "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL":
+		return true
+	}
+	return false
+}
+
+func (cfg *config) detectSelector() string {
+	var groups []struct {
+		Name string `yaml:"name"`
+		Type string `yaml:"type"`
+	}
+	if node, ok := cfg.Other["proxy-groups"]; ok && node.Decode(&groups) == nil {
+		for _, g := range groups {
+			name := strings.TrimSpace(g.Name)
+			if g.Type == "select" && !isReservedPolicy(name) {
+				return name
+			}
+		}
+	}
+	for _, r := range cfg.Rules {
+		if strings.HasPrefix(strings.ToUpper(r), "GEOSITE,GEOLOCATION-!CN,") {
+			parts := strings.Split(r, ",")
+			if len(parts) >= 3 {
+				name := strings.TrimSpace(parts[2])
+				if !isReservedPolicy(name) {
+					return name
+				}
+			}
+		}
+	}
+	return ""
+}
 
 func loadConfig(dir string) (*config, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
@@ -50,6 +86,10 @@ func loadConfig(dir string) (*config, error) {
 	}
 	p := cfg.Providers["subscription"]
 	if p == nil || p.URL == "" || p.Path == "" || len(cfg.Rules) == 0 || cfg.Rules[len(cfg.Rules)-1] != "MATCH,DIRECT" {
+		return nil, errFormat
+	}
+	cfg.selector = cfg.detectSelector()
+	if cfg.selector == "" {
 		return nil, errFormat
 	}
 	if err := cfg.initProfiles(); err != nil {
@@ -88,7 +128,7 @@ func (cfg *config) updateRules(next []override) error {
 	}
 	seen := map[string]bool{}
 	for _, o := range next {
-		if !domainOK(o.Domain) || seen[o.Domain] || (o.Policy != "DIRECT" && o.Policy != mainSelector) {
+		if !domainOK(o.Domain) || seen[o.Domain] || (o.Policy != "DIRECT" && o.Policy != cfg.selector) {
 			return errors.New("请检查域名格式、重复项和分流方式。")
 		}
 		if strings.HasSuffix(o.Domain, ".cn") && o.Policy != "DIRECT" {
@@ -149,7 +189,7 @@ func (a *panel) commit(cfg *config, reload bool) error {
 	}
 	var previous string
 	if reload {
-		previous, _, _, err = a.core.selections()
+		previous, _, _, err = a.core.selections(cfg.selector)
 		if err != nil {
 			return errCoreUnavailable
 		}
@@ -173,29 +213,29 @@ func (a *panel) commit(cfg *config, reload bool) error {
 	if !reload {
 		return nil
 	}
-	if a.core.reload() == nil && a.restoreSelection(cfg.find(cfg.Control.Active).Selected, cfg.migrating) {
+	if a.core.reload() == nil && a.restoreSelection(cfg.selector, cfg.find(cfg.Control.Active).Selected, cfg.migrating) {
 		return nil
 	}
-	if replaceFile(path, current) != nil || a.core.reload() != nil || previous != "" && a.core.selectNode(previous) != nil {
+	if replaceFile(path, current) != nil || a.core.reload() != nil || previous != "" && a.core.selectNode(cfg.selector, previous) != nil {
 		return errors.New("重载异常，请立即检查旁路由并核对 last-good 备份。")
 	}
 	return errors.New("未能加载配置或没有可用节点，已恢复原配置。")
 }
 
-func (a *panel) restoreSelection(preferred string, required bool) bool {
+func (a *panel) restoreSelection(selector, preferred string, required bool) bool {
 	for i := 0; i < 6; i++ {
-		if flat, err := a.core.groupsFlat(); err == nil && flat {
-			active, groups, _, err := a.core.selections()
+		if flat, err := a.core.groupsFlat(selector); err == nil && flat {
+			active, groups, _, err := a.core.selections(selector)
 			if err == nil {
 				if _, ok := findCoreGroup(groups, preferred); ok && preferred != "" {
-					return a.core.selectNode(preferred) == nil
+					return a.core.selectNode(selector, preferred) == nil
 				}
 				if !required {
 					if active != "" {
 						return true
 					}
 					if len(groups) > 0 && len(groups[0].Nodes) > 0 {
-						return a.core.selectNode(groups[0].Nodes[0].Name) == nil
+						return a.core.selectNode(selector, groups[0].Nodes[0].Name) == nil
 					}
 				}
 			}

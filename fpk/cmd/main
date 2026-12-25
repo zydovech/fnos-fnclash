@@ -2,15 +2,55 @@
 set -eu
 umask 077
 
-binary="${TRIM_APPDEST:?}/lan31"
+packaged="${TRIM_APPDEST:?}/lan31"
 socket="$TRIM_APPDEST/app.sock"
 pidfile="${TRIM_PKGVAR:?}/lan31.pid"
 log="$TRIM_PKGVAR/lan31.log"
-panel=/vol2/lan31-control
+envfile="$TRIM_PKGVAR/env"
+updatedir="$TRIM_PKGVAR/updates"
+override="$updatedir/lan31"
+panel="${LAN31_CONTROL_DIR:-$TRIM_PKGVAR/control}"
+gateway="${LAN31_GATEWAY:-}"
+
+load_env() {
+    [[ -r "$envfile" ]] || return 0
+    local line key value
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+        key="${line%%=*}"
+        value="${line#*=}"
+        case "$key" in
+            PANEL_DIR) [[ -n "$value" ]] && panel="$value" ;;
+            GATEWAY_IP) gateway="$value" ;;
+        esac
+    done <"$envfile"
+}
+
+version_gt() {
+    local a="$1" b="$2"
+    [[ "$a" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$b" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    [[ "$a" != "$b" && "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1)" == "$a" ]]
+}
+
+select_binary() {
+    binary="$packaged"
+    if [[ -x "$override" ]]; then
+        local pkg_ver ov_ver
+        pkg_ver="$("$packaged" -version 2>/dev/null || true)"
+        ov_ver="$("$override" -version 2>/dev/null || true)"
+        if version_gt "$ov_ver" "$pkg_ver"; then
+            binary="$override"
+        elif [[ -n "$pkg_ver" && -n "$ov_ver" ]]; then
+            rm -f -- "$override"
+        fi
+    fi
+}
 
 running() {
     [[ -r "$pidfile" ]] && read -r pid <"$pidfile" &&
-        [[ "$pid" =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef "$binary" ]] &&
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] &&
+        { [[ /proc/$pid/exe -ef "$packaged" ]] || [[ -x "$override" && /proc/$pid/exe -ef "$override" ]]; } &&
         kill -0 "$pid" 2>/dev/null
 }
 
@@ -19,8 +59,15 @@ start() {
         [[ -S "$socket" ]]
         return
     fi
+    load_env
+    select_binary
+    mkdir -p "$updatedir"
     if [[ -S "$socket" ]]; then rm -f -- "$socket"; fi
-    "$binary" -listen "$socket" -dir "$panel" </dev/null >>"$log" 2>&1 &
+    args=(-listen "$socket" -dir "$panel" -update-dir "$updatedir")
+    if [[ -n "$gateway" ]]; then
+        args+=(-gateway "$gateway")
+    fi
+    "$binary" "${args[@]}" </dev/null >>"$log" 2>&1 &
     pid=$!
     printf '%s\n' "$pid" >"$pidfile"
     for ((i=0; i<50; i++)); do

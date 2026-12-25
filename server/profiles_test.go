@@ -166,18 +166,18 @@ func TestBlockInvalidSource(t *testing.T) {
 func TestMigrateWhileSecondSubscriptionIsInUse(t *testing.T) {
 	a := testPanel(t)
 	old := strings.Split(original, "proxy-groups:")[0] + `proxy-groups:
-  - {name: IKUUU, type: select, proxies: [新加坡, 美国]}
+  - {name: Proxy, type: select, proxies: [新加坡, 美国]}
   - {name: 新加坡, type: select, use: [subscription], filter: ^SG}
   - {name: 美国, type: select, use: [subscription], filter: ^US}
 x-lan31:
   active: backup
   other-url: https://first.example/feed
   other-path: ./providers/first.yaml
-  overrides: [{domain: custom.example, policy: IKUUU}]
+  overrides: [{domain: custom.example, policy: Proxy}]
 rules:
   - GEOIP,CN,DIRECT
-  - DOMAIN-SUFFIX,custom.example,IKUUU
-  - GEOSITE,geolocation-!cn,IKUUU
+  - DOMAIN-SUFFIX,custom.example,Proxy
+  - GEOSITE,geolocation-!cn,Proxy
   - MATCH,DIRECT
 `
 	path := filepath.Join(a.dir, "config.yaml")
