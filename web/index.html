@@ -179,8 +179,8 @@
       </div>
       <div class="table" id="preview-table"></div>
     </section>
-    <section class="details" aria-label="服务信息">
-      <button id="copy-ip" title="复制网关及 DNS 地址" aria-label="复制内网 IP" disabled><svg aria-hidden="true"><use href="#network"/></svg><span>网关</span><b id="ip">–</b><svg aria-hidden="true"><use href="#copy"/></svg></button>
+    <section class="details" id="service-details" data-no-gateway aria-label="服务信息">
+      <button id="copy-ip" title="复制网关及 DNS 地址" aria-label="复制内网 IP" hidden><svg aria-hidden="true"><use href="#network"/></svg><span>网关</span><b id="ip">–</b><svg aria-hidden="true"><use href="#copy"/></svg></button>
       <button data-page="tools"><svg aria-hidden="true"><use href="#shield"/></svg>TUN<b id="tun">–</b></button>
       <button data-page="tools" title="面板运行时间"><svg aria-hidden="true"><use href="#clock"/></svg><span>面板运行</span><b id="uptime">–</b></button>
       <button data-page="tools"><svg aria-hidden="true"><use href="#chip"/></svg><span>内存</span><b id="memory">–</b></button>
@@ -219,7 +219,7 @@
     <section class="surface">
       <h2>本地服务 <span id="core-status">–</span></h2>
       <div class="pair">应用版本<b id="tools-app">–</b></div>
-      <div class="pair">网关与 DNS<b id="tools-gateway">–</b></div>
+      <div class="pair" id="tools-gateway-row" hidden>网关与 DNS<b id="tools-gateway">–</b></div>
       <div class="pair">内核版本<b id="tools-core">–</b></div>
       <div class="pair">TUN<b id="tools-tun">–</b></div>
       <div class="pair">应用内存<b id="app-memory">–</b></div>

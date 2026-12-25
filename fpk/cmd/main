@@ -9,7 +9,7 @@ log="$TRIM_PKGVAR/lan31.log"
 envfile="$TRIM_PKGVAR/env"
 updatedir="$TRIM_PKGVAR/updates"
 override="$updatedir/lan31"
-panel="${LAN31_CONTROL_DIR:-$TRIM_PKGVAR/control}"
+panel="${LAN31_CONTROL_DIR:-}"
 gateway="${LAN31_GATEWAY:-}"
 
 load_env() {
@@ -25,6 +25,28 @@ load_env() {
             GATEWAY_IP) gateway="$value" ;;
         esac
     done <"$envfile"
+}
+
+discover_panel() {
+    [[ -n "$panel" ]] && return 0
+    if [[ -d "$TRIM_PKGVAR/control" && ( -r "$TRIM_PKGVAR/control/config.yaml" || -S "$TRIM_PKGVAR/control/core.sock" ) ]]; then
+        panel="$TRIM_PKGVAR/control"
+        return 0
+    fi
+    local candidate
+    for candidate in /vol*/lan31-control; do
+        if [[ -d "$candidate" && ( -r "$candidate/config.yaml" || -S "$candidate/core.sock" ) ]]; then
+            panel="$candidate"
+            return 0
+        fi
+    done
+    for candidate in /vol*/lan31-control; do
+        if [[ -d "$candidate" && -r "$candidate" && -x "$candidate" ]]; then
+            panel="$candidate"
+            return 0
+        fi
+    done
+    panel="$TRIM_PKGVAR/control"
 }
 
 version_gt() {
@@ -60,6 +82,7 @@ start() {
         return
     fi
     load_env
+    discover_panel
     select_binary
     mkdir -p "$updatedir"
     if [[ -S "$socket" ]]; then rm -f -- "$socket"; fi

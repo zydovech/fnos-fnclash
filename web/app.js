@@ -282,7 +282,10 @@ function displaySelection() {
 
 function home(changed) {
   if (changed('nodes','mode','selected')) displaySelection();
-  el('ip').textContent = state.gateway || '未配置';
+  const hasGateway = Boolean(state.gateway);
+  el('copy-ip').hidden = !hasGateway;
+  el('service-details').toggleAttribute('data-no-gateway', !hasGateway);
+  if (hasGateway) el('ip').textContent = state.gateway;
   el('uptime').textContent = runtime(state.uptime);
   el('count').textContent = state.connections;
   el('tun').textContent = tunLabel();
@@ -654,7 +657,8 @@ function renderPage(before) {
   }
   if (section === 'tools') {
     el('tools-app').textContent = state.appVersion ? 'v' + String(state.appVersion).replace(/^v/i, '') : '–';
-    el('tools-gateway').textContent = state.gateway || '未配置';
+    el('tools-gateway-row').hidden = !state.gateway;
+    if (state.gateway) el('tools-gateway').textContent = state.gateway;
     el('app-memory').textContent = state.appMemory > 0 ? amount(state.appMemory) : '–';
     el('core-memory').textContent = state.memory > 0 ? amount(state.memory) : '–';
     el('tools-core').textContent = 'Mihomo ' + state.version;

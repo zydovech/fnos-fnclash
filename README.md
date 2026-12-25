@@ -30,7 +30,7 @@
 
 飞牛统一网关仍需保留内部路由。桌面端校验同源飞牛桌面窗口。HTTP 下若缺少请求上下文，需要保留桌面首页的 Referer。移动端根据官方 SDK 使用的 FNAppVer 标识返回引导凭据。此凭据不能读取面板数据或修改设置。前端只在顶层 WebView 检测到飞牛 App 的原生接口后才请求管理凭据。只有飞牛网关确认管理员会话，面板才会加载。平台信息和应用信息只用于后台同步主题，两者都无法读取或响应超时时，界面跟随系统外观。管理凭据交换时校验管理员身份、飞牛客户端版本、引导凭据与请求来源。缺少 App 接口、登录失效和网关故障会分别提示。浏览器入口限制无法对客户端做硬件或签名认证，身份鉴别由飞牛网关和应用的管理员校验负责。
 
-安装包不包含订阅地址、密钥、控制目录或 Docker 镜像。首次接入需单独配置 Mihomo。控制目录默认使用 `$TRIM_PKGVAR/control`，也可以在 `$TRIM_PKGVAR/env` 中通过 `PANEL_DIR=/path/to/control` 指定已有目录，并通过可选的 `GATEWAY_IP=<网关地址>`（或在 `config.yaml` 的 `x-lan31.gateway` 中设置）在面板中展示并一键复制网关与 DNS 地址。控制目录需由应用用户持有，模式 0700。内核的管理套接字免密，不能把目录或文件共享给其他用户。配置文件使用 0600 权限。卸载重装可能分配新的 UID，需核对目录和配置文件属主，不能放开目录权限。
+安装包不包含订阅地址、密钥、控制目录或 Docker 镜像。首次接入需单独配置 Mihomo。启动脚本会自动按顺序识别 `$TRIM_PKGVAR/control` 以及各存储卷下的 `/vol*/lan31-control` 目录，现有部署升级后无需额外新增配置文件；仅当目录放在自定义位置时，才需在 `$TRIM_PKGVAR/env` 中通过 `PANEL_DIR=/path/to/control` 指定。内网网关与 DNS 展示为可选项，未配置时自动隐藏；如需展示一键复制入口，可在 `config.yaml` 的 `x-lan31.gateway` 或 `$TRIM_PKGVAR/env` 的 `GATEWAY_IP` 中设置。控制目录需由应用用户持有，模式 0700。内核的管理套接字免密，不能把目录或文件共享给其他用户。配置文件使用 0600 权限。卸载重装可能分配新的 UID，需核对目录和配置文件属主，不能放开目录权限。
 
 原项目保留现有的外部网络和状态卷。额外挂载整个控制目录到 `/root/.config/mihomo/panel`，使用 `-d /root/.config/mihomo -f /root/.config/mihomo/panel/config.yaml`。该配置使用 `external-controller-unix: ./panel/core.sock` 和 `profile.store-selected: true`，应用会自动识别 `proxy-groups` 中的首个 `select` 主策略组。不需要开放 9090 端口。文件替换是原子的，单独挂载配置文件会让内核继续读旧版本。
 

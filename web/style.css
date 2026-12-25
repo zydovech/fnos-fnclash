@@ -404,6 +404,8 @@ dialog button {min-width:74px}
   .details button:nth-child(even) {justify-self:end}
   .details button:nth-child(2) {grid-column:1;grid-row:2;justify-self:start}
   .details button:nth-child(3) {justify-self:end}
+  .details[data-no-gateway] {display:flex;justify-content:space-between}
+  .details[data-no-gateway] button {grid-column:auto;grid-row:auto;justify-self:auto}
   .node-list,#tools {grid-template-columns:1fr}
   .node {min-height:67px}
   .node-toolbar .hint {font-size:11px}
