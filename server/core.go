@@ -20,6 +20,7 @@ import (
 const (
 	coreProviderPath = "/providers/proxies/subscription"
 	coreReloadPath   = "/configs?force=true"
+	delayTestURL     = "https://www.gstatic.com/generate_204"
 	coreLimit        = 8 << 20
 )
 
@@ -30,30 +31,38 @@ var (
 )
 
 type core struct {
-	client *http.Client
-	writes sync.Mutex
-	memory struct {
+	client      *http.Client
+	delayClient *http.Client
+	writes      sync.Mutex
+	memory      struct {
 		sync.Mutex
 		requested time.Time
 		used      uint64
 	}
 }
 
-func newCore(dir string) *core {
-	socket := filepath.Join(dir, "core.sock")
+func newCoreClient(socket string, maxConns int) *http.Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socket)
 		},
 		DisableCompression:     true,
-		MaxConnsPerHost:        4,
+		MaxConnsPerHost:        maxConns,
 		MaxResponseHeaderBytes: 64 << 10,
 		IdleConnTimeout:        10 * time.Second,
 	}
-	return &core{client: &http.Client{
+	return &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+}
+
+func newCore(dir string) *core {
+	socket := filepath.Join(dir, "core.sock")
+	return &core{
+		client:      newCoreClient(socket, 8),
+		delayClient: newCoreClient(socket, 16),
+	}
 }
 
 func (c *core) request(method, path string, body []byte, result any) error {
@@ -66,6 +75,13 @@ func (c *core) request(method, path string, body []byte, result any) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	return c.requestWith(ctx, c.client, method, path, body, result)
+}
+
+func (c *core) requestWith(ctx context.Context, client *http.Client, method, path string, body []byte, result any) error {
+	if client == nil {
+		client = c.client
+	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(body))
 	if err != nil {
 		return errCoreResponse
@@ -73,7 +89,7 @@ func (c *core) request(method, path string, body []byte, result any) error {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return errCoreUnavailable
 	}
@@ -91,9 +107,26 @@ func (c *core) request(method, path string, body []byte, result any) error {
 	return nil
 }
 
+type coreDelayEntry struct {
+	Time  string `json:"time"`
+	Delay int    `json:"delay"`
+}
+
+type coreDelayExtra struct {
+	History []coreDelayEntry `json:"history"`
+}
+
+type coreProviderNode struct {
+	Name    string                    `json:"name"`
+	Type    string                    `json:"type"`
+	History []coreDelayEntry          `json:"history"`
+	Extra   map[string]coreDelayExtra `json:"extra"`
+}
+
 type coreNode struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name  string `json:"name"`
+	Type  string `json:"type"`
+	Delay int    `json:"delay,omitempty"`
 }
 
 type coreGroup struct {
@@ -105,13 +138,71 @@ type coreGroup struct {
 
 type coreProvider struct {
 	UpdatedAt        time.Time
-	Proxies          []coreNode
+	Proxies          []coreProviderNode
 	SubscriptionInfo struct{ Upload, Download, Expire, Total int64 }
 }
 
 type coreSelector struct {
 	Type, Now string
 	All       []string
+	History   []coreDelayEntry          `json:"history"`
+	Extra     map[string]coreDelayExtra `json:"extra"`
+}
+
+func parseDelayTime(raw string) time.Time {
+	if raw == "" {
+		return time.Time{}
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t
+	}
+	return time.Time{}
+}
+
+func latestDelay(histories [][]coreDelayEntry, extras ...map[string]coreDelayExtra) int {
+	var bestDelay int
+	var bestTime time.Time
+	var found bool
+	consider := func(list []coreDelayEntry, prefer bool) {
+		if len(list) == 0 {
+			return
+		}
+		last := list[len(list)-1]
+		t := parseDelayTime(last.Time)
+		if !found || t.After(bestTime) || (t.Equal(bestTime) && (prefer || (bestDelay <= 0 && last.Delay > 0))) {
+			bestDelay = last.Delay
+			bestTime = t
+			found = true
+		}
+	}
+	for _, list := range histories {
+		consider(list, false)
+	}
+	for _, extra := range extras {
+		if len(extra) == 0 {
+			continue
+		}
+		urls := make([]string, 0, len(extra))
+		for u := range extra {
+			if u != delayTestURL {
+				urls = append(urls, u)
+			}
+		}
+		slices.Sort(urls)
+		for _, u := range urls {
+			consider(extra[u].History, false)
+		}
+		if ex, ok := extra[delayTestURL]; ok {
+			consider(ex.History, true)
+		}
+	}
+	if !found || bestDelay <= 0 || bestDelay >= 65535 {
+		return 0
+	}
+	return bestDelay
 }
 
 func (c *core) selections(selector string) (string, []coreGroup, coreProvider, error) {
@@ -130,7 +221,7 @@ func (c *core) selections(selector string) (string, []coreGroup, coreProvider, e
 	if parent.Type != "Selector" {
 		return "", nil, provider, errCoreResponse
 	}
-	known := provider.nodes()
+	known := provider.nodes(proxies.Proxies)
 	groups := make([]coreGroup, 0, 2)
 	selected := ""
 	for _, name := range parent.All {
@@ -152,7 +243,7 @@ func (c *core) selections(selector string) (string, []coreGroup, coreProvider, e
 	return selected, groups, provider, nil
 }
 
-func (p coreProvider) nodes() map[string]coreNode {
+func (p coreProvider) nodes(proxies map[string]coreSelector) map[string]coreNode {
 	nodes := make(map[string]coreNode, len(p.Proxies))
 	for _, n := range p.Proxies {
 		switch strings.ToUpper(strings.TrimSpace(n.Name)) {
@@ -163,7 +254,12 @@ func (p coreProvider) nodes() map[string]coreNode {
 		case "", "DIRECT", "REJECT", "REJECT-DROP", "REJECTDROP", "PASS", "COMPATIBLE", "SELECTOR", "FALLBACK", "URLTEST", "LOADBALANCE", "RELAY":
 			continue
 		}
-		nodes[n.Name] = n
+		extra := proxies[n.Name]
+		nodes[n.Name] = coreNode{
+			Name:  n.Name,
+			Type:  n.Type,
+			Delay: latestDelay([][]coreDelayEntry{n.History, extra.History}, n.Extra, extra.Extra),
+		}
 	}
 	return nodes
 }
@@ -189,7 +285,7 @@ func (c *core) groupsFlat(selector string) (bool, error) {
 	if len(groups) != 1 || groups[0].Name != selector || len(groups[0].Nodes) == 0 {
 		return false, nil
 	}
-	remaining := p.nodes()
+	remaining := p.nodes(nil)
 	for _, n := range groups[0].Nodes {
 		delete(remaining, n.Name)
 	}
@@ -461,6 +557,13 @@ func escapedCoreName(name string) string {
 }
 
 func (c *core) delay(selector, node string) (int, error) {
+	return c.delayContext(context.Background(), selector, node)
+}
+
+func (c *core) delayContext(ctx context.Context, selector, node string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	_, groups, _, err := c.selections(selector)
 	if err != nil {
 		return 0, err
@@ -468,9 +571,11 @@ func (c *core) delay(selector, node string) (int, error) {
 	if _, ok := findCoreGroup(groups, node); !ok {
 		return 0, errCoreSelection
 	}
-	path := coreProviderPath + "/" + escapedCoreName(node) + "/healthcheck?url=" + url.QueryEscape("https://www.gstatic.com/generate_204") + "&timeout=5000"
+	path := coreProviderPath + "/" + escapedCoreName(node) + "/healthcheck?url=" + url.QueryEscape(delayTestURL) + "&timeout=5000"
+	reqCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
 	var result struct{ Delay int }
-	if err := c.request(http.MethodGet, path, nil, &result); err != nil || result.Delay <= 0 || result.Delay > 5000 {
+	if err := c.requestWith(reqCtx, c.delayClient, http.MethodGet, path, nil, &result); err != nil || result.Delay <= 0 || result.Delay > 5000 {
 		return 0, errors.New("节点测速未成功，请稍后重试。")
 	}
 	return result.Delay, nil

@@ -48,9 +48,14 @@ async function open(t, bridge) {
     }
     if (name.startsWith('api/')) {
       calls.push(name);
-      if ((name === 'api/subscription' || name === 'api/update') && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
+      if ((name === 'api/subscription' || name === 'api/update' || name === 'api/select') && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
         submissions.push({endpoint:name, ...request.postDataJSON()});
         return route.fulfill({json:{ok:true, version:'1.3.1', restarting:name === 'api/update'}});
+      }
+      if (name === 'api/delay' && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
+        const body = request.postDataJSON();
+        submissions.push({endpoint:name, ...body});
+        return route.fulfill({json:{delay: body.node === 'Sample node' ? 128 : 340}});
       }
       if (request.method() !== 'GET' || request.headers()['x-lan31-csrf'] !== 'window-token') {
         return route.fulfill({status:403});
@@ -218,4 +223,19 @@ test('updates are checked only on demand and require confirmation before applyin
   await sheet.getByRole('button', {name:'立即更新', exact:true}).tap();
   await sheet.waitFor({state:'hidden'});
   assert.deepEqual(submissions, [{endpoint:'api/update', version:'1.3.1'}]);
+});
+
+test('mobile proxy page auto-tests untested nodes, shows colored delays, and keeps 320px layout overflow-free', async t => {
+  const {page, calls, submissions} = await open(t, 'working');
+  await page.getByText('Sample node', {exact:true}).first().waitFor();
+  assert(!calls.includes('api/delay'), 'Must not probe delays before entering proxy page');
+  await page.locator('nav [data-page=nodes]').tap();
+  const delayBtn = page.locator('#groups button.delay').first();
+  await delayBtn.waitFor();
+  await page.waitForFunction(() => document.querySelector('#groups button.delay')?.textContent === '128 ms');
+  assert.equal(await delayBtn.getAttribute('data-delay'), 'fast');
+  assert.equal(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await page.locator('#test-all').tap();
+  await page.waitForFunction(() => document.querySelectorAll('#groups button.delay').length === 1 && !document.getElementById('test-all').hasAttribute('aria-busy'));
+  assert.equal(submissions.filter(s => s.endpoint === 'api/delay').length, 2);
 });

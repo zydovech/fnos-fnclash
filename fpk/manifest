@@ -1,7 +1,7 @@
 appname=lan31
-version=1.3.1
+version=1.3.2
 display_name=FnClash
-desc=在飞牛桌面和手机 App 内查看家庭网络流量、连接和分流规则，切换 HTTP 或 HTTPS 订阅配置和任意地区节点，按需测延迟并支持应用内检查与自更新。沿用现有 Mihomo 网关，仅供管理员使用。
+desc=在飞牛桌面和手机 App 内查看家庭网络流量、连接和分流规则，切换 HTTP 或 HTTPS 订阅配置和任意地区节点，支持节点延迟测试与应用内检查自更新。沿用现有 Mihomo 网关，仅供管理员使用。
 platform=x86
 source=thirdparty
 maintainer=LAN31

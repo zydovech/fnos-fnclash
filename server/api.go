@@ -140,18 +140,18 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	if path == "/api/delay" {
 		var input struct{ ID, Node string }
-		if !parse(&input) {
+		if !parse(&input) || input.Node == "" {
 			fail(400, "请选择节点。")
 			return
 		}
 		a.mu.RLock()
-		defer a.mu.RUnlock()
 		cfg, err := loadConfig(a.dir)
+		a.mu.RUnlock()
 		if err != nil || cfg.legacy || input.ID != cfg.Control.Active {
 			fail(409, "请刷新配置。")
 			return
 		}
-		ms, err := a.core.delay(cfg.selector, input.Node)
+		ms, err := a.core.delayContext(r.Context(), cfg.selector, input.Node)
 		if err != nil {
 			fail(502, "延迟测试失败。")
 			return

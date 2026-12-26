@@ -14,6 +14,7 @@
   --teal:#0ca892;
   --green:#0a866d;
   --mint:#e3f8f1;
+  --amber:#b85d00;
   --red:#c83749;
   --pink:#ffebf0;
   --shadow:0 3px 9px rgba(32,60,108,.035),0 1px 2px rgba(32,60,108,.025);
@@ -44,6 +45,7 @@
   --teal:#4ad6bc;
   --green:#59ddbd;
   --mint:#173c38;
+  --amber:#ffbe6b;
   --red:#ff889c;
   --pink:#4b2431;
   --shadow:0 2px 8px #0001;
@@ -232,9 +234,12 @@ em {font-style:normal}
 input::placeholder {color:var(--sub);opacity:.9}
 .search input:focus-visible {outline:none}
 .search:focus-within {border-color:var(--blue);box-shadow:0 0 0 3px var(--tint)}
-.node-toolbar {margin:5px 0 0}
+.node-toolbar {margin:5px 0 0;flex-wrap:wrap}
 .node-toolbar h2 {white-space:nowrap}
-.node-toolbar .hint {font-size:12px;text-align:right}
+.node-actions {gap:10px;margin-left:auto}
+.node-toolbar .hint {font-size:12px;text-align:right;white-space:nowrap}
+#test-all {height:32px;padding:0 12px;font-size:12px}
+#test-all[aria-busy=true] {color:var(--accent);background:var(--tint)}
 .node-list {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(251px,100%),1fr));gap:12px}
 .node {border:1px solid var(--line);background:var(--panel);border-radius:14px;min-height:77px;display:flex;align-items:center;padding:0 10px 0 0;box-shadow:var(--shadow)}
 .node.current {border-color:var(--blue);background:var(--tint);box-shadow:inset 0 0 0 .35px var(--blue)}
@@ -247,8 +252,11 @@ input::placeholder {color:var(--sub);opacity:.9}
 .node-text small {font-size:12px}
 .node-text strong,.node-text small {white-space:normal;overflow-wrap:anywhere}
 .node.current .node-text strong {color:var(--accent)}
-.delay {color:var(--sub);padding:0 8px;height:34px;font-size:12px;flex:none}
+.delay {color:var(--sub);padding:0 8px;height:34px;font-size:12px;flex:none;white-space:nowrap}
 .delay:not(:has(svg)) {color:var(--accent);font-weight:600}
+.delay[data-delay=fast] {color:var(--green)}
+.delay[data-delay=mid] {color:var(--amber)}
+.delay[data-delay=slow],.delay[data-delay=fail] {color:var(--red)}
 .node-list .empty {grid-column:1/-1;padding:36px 0}
 #profiles {gap:12px}
 .profile-bar .hint {display:flex;align-items:center}
@@ -307,6 +315,9 @@ dialog button {min-width:74px}
 #toast {position:fixed;z-index:6;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;color:var(--panel);background:var(--ink);border-radius:13px;box-shadow:0 8px 24px #16305c1a;padding:12px 19px;font-size:13px;overflow-wrap:anywhere}
 @media (hover:hover) {
   :is(.icon,.soft,.text,.delay,.engine,nav button,.tabs button,.segmented button):not(:disabled):hover {background:var(--tint);color:var(--accent)}
+  .delay[data-delay=fast]:not(:disabled):hover {color:var(--green)}
+  .delay[data-delay=mid]:not(:disabled):hover {color:var(--amber)}
+  .delay[data-delay=slow]:not(:disabled):hover,.delay[data-delay=fail]:not(:disabled):hover {color:var(--red)}
   .tool:hover,.details button:hover,#plan:hover .plan-name>b {color:var(--accent)}
   .danger:hover:not(:disabled) {color:var(--red);background:var(--pink)}
   .node:hover {border-color:var(--blue)}
@@ -487,6 +498,7 @@ dialog button {min-width:74px}
 [data-mobile] button:active:not(:disabled) {opacity:.64}
 [data-mobile] :is(.icon,.delay) {width:44px;height:44px}
 [data-mobile] .delay {min-width:44px;width:auto}
+[data-mobile] #test-all {height:auto;padding:0 12px;font-size:13px}
 [data-mobile] :is(.tool,.pair,.node-text strong) {font-size:15px}
 [data-mobile] :is(.primary,.soft,.text,.search,#pick,#add-profile,dialog input,dialog select) {min-height:44px}
 [data-mobile] :is(.search input,dialog input,dialog select) {font-size:16px}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -227,7 +228,7 @@ func TestCoreManualDelay(t *testing.T) {
 				case "/proxies":
 					json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]coreSelector{testSelector: {Type: "Selector", All: []string{name}}}})
 				case "/providers/proxies/subscription":
-					json.NewEncoder(w).Encode(coreProvider{Proxies: []coreNode{{Name: name, Type: "Shadowsocks"}}})
+					json.NewEncoder(w).Encode(coreProvider{Proxies: []coreProviderNode{{Name: name, Type: "Shadowsocks"}}})
 				default:
 					path := r.URL.RawPath
 					if path == "" {
@@ -256,6 +257,78 @@ func TestCoreManualDelay(t *testing.T) {
 				t.Fatalf("Unexpected delay %d, error %v", d, err)
 			}
 		})
+	}
+}
+
+func TestCoreCachedDelayAndCancellation(t *testing.T) {
+	providerWithHistory := `{"proxies":[
+		{"name":"SG","type":"Shadowsocks","history":[{"time":"2026-01-01T00:00:01Z","delay":180}],"extra":{"https://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:05Z","delay":92}]}}},
+		{"name":"US1","type":"Trojan","history":[{"time":"2026-01-01T00:00:05Z","delay":240}],"extra":{"https://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:09Z","delay":0}]}}},
+		{"name":"US2","type":"Trojan","history":[{"time":"2026-01-01T00:00:01Z","delay":65535}]},
+		{"name":"JP","type":"Vmess","history":[{"time":"invalid","delay":310}]}
+	],"updatedAt":"2026-01-01T01:02:03Z","subscriptionInfo":{"Upload":0,"Download":0,"Total":0,"Expire":0}}`
+	selectorsWithExtra := `{"proxies":{
+		"Proxy":{"type":"Selector","now":"SG","all":["SG","US1","US2","JP"]},
+		"US2":{"type":"Trojan","history":[{"time":"2026-01-01T00:00:08Z","delay":412}]}
+	}}`
+	probeStarted := make(chan struct{})
+	probeCanceled := make(chan struct{})
+	client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/version":
+			io.WriteString(w, `{"version":"test"}`)
+		case "/configs":
+			io.WriteString(w, `{"mode":"rule","tun":{"enable":true}}`)
+		case "/connections":
+			io.WriteString(w, `{"downloadTotal":0,"uploadTotal":0,"memory":128,"connections":[]}`)
+		case "/proxies":
+			io.WriteString(w, selectorsWithExtra)
+		case "/providers/proxies/subscription":
+			io.WriteString(w, providerWithHistory)
+		default:
+			if strings.HasSuffix(r.URL.Path, "/healthcheck") {
+				close(probeStarted)
+				<-r.Context().Done()
+				close(probeCanceled)
+				return
+			}
+			w.WriteHeader(404)
+		}
+	})
+	state, err := client.state(testSelector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCoreJSON(t, state["nodes"], `[
+		{"name":"SG","type":"Shadowsocks","delay":92},
+		{"name":"US1","type":"Trojan"},
+		{"name":"US2","type":"Trojan","delay":412},
+		{"name":"JP","type":"Vmess","delay":310}
+	]`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.delayContext(ctx, testSelector, "SG")
+		done <- err
+	}()
+	select {
+	case <-probeStarted:
+	case <-time.After(time.Second):
+		t.Fatal("Delay probe did not start")
+	}
+	// State queries remain responsive while delay probe is in flight on delayClient.
+	if _, err := client.state(testSelector); err != nil {
+		t.Fatalf("State query failed while delay probe was running: %v", err)
+	}
+	cancel()
+	select {
+	case <-probeCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("Delay probe was not cancelled on context cancel")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("Expected error for cancelled delay probe")
 	}
 }
 

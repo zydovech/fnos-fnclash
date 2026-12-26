@@ -191,7 +191,13 @@
       <button class="soft" data-page="profiles"><svg aria-hidden="true"><use href="#document"/></svg><span id="active-profile">配置</span><svg aria-hidden="true"><use href="#next"/></svg></button>
       <label class="search"><svg aria-hidden="true"><use href="#find"/></svg><input id="node-filter" type="search" aria-label="搜索节点" placeholder="搜索节点或协议"></label>
     </div>
-    <div class="line node-toolbar"><h2>代理节点 <small id="node-stats"></small></h2><p class="hint" id="node-hint"></p></div>
+    <div class="line node-toolbar">
+      <h2>代理节点 <small id="node-stats"></small></h2>
+      <div class="right node-actions">
+        <p class="hint" id="node-hint" hidden></p>
+        <button class="soft" id="test-all" data-write disabled><svg aria-hidden="true"><use href="#speed"/></svg><span>全部测速</span></button>
+      </div>
+    </div>
     <div id="groups" class="node-list"></div>
   </div>
   <div id="profiles" class="page stack" hidden>

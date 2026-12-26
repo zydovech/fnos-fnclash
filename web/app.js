@@ -96,8 +96,14 @@ function notice(message) {
 }
 
 
+const DELAY_CONCURRENCY = 4;
 let outbound = 'all';
 const delays = new Map();
+const testingNodes = new Set();
+const delayControllers = new Set();
+let delayRunId = 0;
+let batchState = null;
+let autoTestedKey = '';
 
 function status(ok) {
   online = ok;
@@ -147,6 +153,7 @@ function controls() {
   el('retry').disabled = pending;
   el('submit').disabled = pending;
   el('cancel').disabled = pending;
+  updateTestAllButton();
 }
 
 function measured(label, count, unit = '') {
@@ -299,11 +306,215 @@ function home(changed) {
   drawTraffic();
 }
 
+function currentDelayKey() {
+  return state ? `${state.active || ''}|${state.updated || ''}` : '';
+}
+
+function nodesSignature(list) {
+  return (list || []).map(n => n.name + '\0' + n.type).join('\n');
+}
+
+function visibleNodes() {
+  if (!state) return [];
+  return state.nodes.filter(n => matches('node-filter', [n.name, n.type]));
+}
+
+function nodeDelay(node) {
+  if (delays.has(node.name)) return delays.get(node.name);
+  if (typeof node.delay === 'number' && node.delay > 0) return node.delay;
+  return null;
+}
+
+function delayCategory(ms) {
+  if (ms == null) return '';
+  if (ms < 0) return 'fail';
+  if (ms < 200) return 'fast';
+  if (ms < 500) return 'mid';
+  return 'slow';
+}
+
+function paintDelayButton(btn, node) {
+  const name = node.name;
+  if (testingNodes.has(name)) {
+    btn.setAttribute('aria-busy', 'true');
+    btn.removeAttribute('data-delay');
+    btn.title = '正在测试延迟 ' + name;
+    btn.setAttribute('aria-label', btn.title);
+    if (!btn.querySelector('use[href="#sync"]')) btn.replaceChildren(icon('sync'));
+    return;
+  }
+  btn.removeAttribute('aria-busy');
+  const ms = nodeDelay(node);
+  if (ms == null) {
+    btn.removeAttribute('data-delay');
+    btn.title = '测试延迟 ' + name;
+    btn.setAttribute('aria-label', btn.title);
+    if (!btn.querySelector('use[href="#speed"]')) btn.replaceChildren(icon('speed'));
+    return;
+  }
+  btn.dataset.delay = delayCategory(ms);
+  const label = ms < 0 ? '失败' : ms + ' ms';
+  btn.textContent = label;
+  const desc = ms < 0 ? '延迟测试失败，点击重测 ' + name : name + ' 延迟 ' + label + '，点击重测';
+  btn.title = desc;
+  btn.setAttribute('aria-label', desc);
+}
+
+function syncDelayButton(name) {
+  if (section !== 'nodes' || !state) return;
+  const node = state.nodes.find(n => n.name === name);
+  if (!node) return;
+  for (const btn of el('groups').querySelectorAll('button.delay')) {
+    if (btn.dataset.node === name) {
+      paintDelayButton(btn, node);
+      break;
+    }
+  }
+}
+
+function syncDelayButtons() {
+  if (section !== 'nodes' || !state) return;
+  const byName = new Map(state.nodes.map(n => [n.name, n]));
+  el('groups').querySelectorAll('button.delay').forEach(btn => {
+    const node = byName.get(btn.dataset.node);
+    if (node) paintDelayButton(btn, node);
+  });
+}
+
+function updateTestAllButton() {
+  const btn = el('test-all');
+  if (batchState) {
+    btn.setAttribute('aria-busy', 'true');
+    const label = '测速中 ' + batchState.done + '/' + batchState.total;
+    const text = btn.querySelector('span');
+    if (btn.querySelector('use[href="#sync"]') && text) {
+      text.textContent = label;
+    } else {
+      btn.replaceChildren(icon('sync'), element('span', '', label));
+    }
+    btn.title = '停止测速';
+    btn.setAttribute('aria-label', '停止测速，' + label);
+  } else {
+    btn.removeAttribute('aria-busy');
+    if (!btn.querySelector('use[href="#speed"]')) {
+      btn.replaceChildren(icon('speed'), element('span', '', '全部测速'));
+    } else {
+      const text = btn.querySelector('span');
+      if (text) text.textContent = '全部测速';
+    }
+    btn.title = '测试全部节点延迟';
+    btn.setAttribute('aria-label', '测试全部节点延迟');
+  }
+  btn.disabled = pending || !online || Boolean(state?.needsMigration) || (!batchState && visibleNodes().length === 0);
+}
+
+function stopDelayTests() {
+  delayRunId += 1;
+  for (const controller of delayControllers) controller.abort();
+  delayControllers.clear();
+  testingNodes.clear();
+  batchState = null;
+  if (section === 'nodes') {
+    syncDelayButtons();
+    updateTestAllButton();
+  }
+}
+
+async function probeNodeDelay(nodeName, runId) {
+  if (!online || !state?.active || state.needsMigration || testingNodes.has(nodeName)) return false;
+  const activeId = state.active;
+  testingNodes.add(nodeName);
+  syncDelayButton(nodeName);
+  const controller = new AbortController();
+  delayControllers.add(controller);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 8000);
+  try {
+    const response = await request('delay', { node: nodeName, id: activeId }, controller.signal);
+    if (runId !== delayRunId || state?.active !== activeId) return false;
+    const ms = Number(response?.delay);
+    delays.set(nodeName, Number.isFinite(ms) && ms > 0 ? Math.round(ms) : -1);
+    return true;
+  } catch {
+    if (runId !== delayRunId || state?.active !== activeId) return false;
+    if (controller.signal.aborted && !timedOut) return false;
+    delays.set(nodeName, -1);
+    return true;
+  } finally {
+    clearTimeout(timeout);
+    delayControllers.delete(controller);
+    testingNodes.delete(nodeName);
+    syncDelayButton(nodeName);
+  }
+}
+
+function testSingleNode(nodeName) {
+  if (pending || !online || !state?.active || state.needsMigration || testingNodes.has(nodeName)) return;
+  const runId = delayRunId;
+  const batch = batchState;
+  const countedInBatch = Boolean(batch && batch.runId === runId && batch.targets.has(nodeName) && !batch.started.has(nodeName));
+  if (countedInBatch) batch.started.add(nodeName);
+  const task = probeNodeDelay(nodeName, runId).finally(() => {
+    if (countedInBatch && batchState === batch && batch.runId === runId) {
+      batch.done += 1;
+      updateTestAllButton();
+    }
+  });
+  if (countedInBatch) batch.extras.push(task);
+}
+
+async function runBatchDelayTest(names) {
+  if (pending || !online || !state?.active || state.needsMigration) return;
+  const list = [...new Set(names)];
+  if (!list.length) return;
+  stopDelayTests();
+  const runId = delayRunId;
+  const batch = { runId, total: list.length, done: 0, targets: new Set(list), started: new Set(), extras: [] };
+  batchState = batch;
+  updateTestAllButton();
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(DELAY_CONCURRENCY, list.length) }, async () => {
+    while (cursor < list.length && runId === delayRunId && section === 'nodes') {
+      const name = list[cursor++];
+      if (batch.started.has(name)) continue;
+      batch.started.add(name);
+      await probeNodeDelay(name, runId);
+      if (batchState === batch && runId === delayRunId) {
+        batch.done += 1;
+        updateTestAllButton();
+      }
+    }
+  });
+  await Promise.all(workers);
+  while (batch.extras.length && batchState === batch && runId === delayRunId) {
+    const pendingExtras = batch.extras.splice(0);
+    await Promise.all(pendingExtras);
+  }
+  if (batchState === batch && runId === delayRunId) {
+    batchState = null;
+    updateTestAllButton();
+  }
+}
+
+function maybeAutoTestNodes() {
+  if (section !== 'nodes' || !state || !online || state.needsMigration || pending || batchState) return;
+  const key = currentDelayKey();
+  if (autoTestedKey === key) return;
+  autoTestedKey = key;
+  const missing = state.nodes.filter(n => nodeDelay(n) == null && !testingNodes.has(n.name)).map(n => n.name);
+  if (missing.length) runBatchDelayTest(missing);
+}
+
 function renderGroups() {
-  const items = state.nodes.filter(n => matches('node-filter', [n.name, n.type]));
+  const items = visibleNodes();
   el('node-stats').textContent = items.length + ' / ' + state.nodes.length;
   el('active-profile').textContent = nameOf(currentProfile());
-  el('node-hint').textContent = state.mode === 'direct' ? '当前为直连模式' : '手动选择，按需测试延迟';
+  const direct = state.mode === 'direct';
+  el('node-hint').hidden = !direct;
+  el('node-hint').textContent = direct ? '当前为直连模式' : '';
   const entries = items.map(node => {
     const chosen = state.selected === node.name;
     const row = element('div', chosen ? 'node current' : 'node');
@@ -318,11 +529,10 @@ function renderGroups() {
     entry.replaceChildren(flag ? element('span','country',flag) : icon('globe'), label);
     if (chosen) entry.append(icon('check'));
     const check = button('delay', '测试延迟 ' + node.name, () => {
-      check.setAttribute('aria-busy', 'true');
-      check.replaceChildren(icon('sync'));
-      mutate('delay', data);
+      testSingleNode(node.name);
     }, 'speed');
-    if (delays.has(node.name)) check.textContent = delays.get(node.name);
+    check.dataset.node = node.name;
+    paintDelayButton(check, node);
     row.append(entry, check);
     return row;
   });
@@ -592,6 +802,7 @@ function stopReading() {
 async function mutate(endpoint, payload, success) {
   const updating = endpoint === 'update';
   if (pending || (!updating && (!online || state.needsMigration && endpoint !== 'migrate'))) return;
+  if (['subscription', 'refresh', 'migrate', 'overrides', 'update'].includes(endpoint)) stopDelayTests();
   pending = true;
   stopReading();
   controls();
@@ -606,21 +817,22 @@ async function mutate(endpoint, payload, success) {
   const timeout = setTimeout(() => controller.abort(), 95000);
   let restarting = false;
   try {
-    const response = await request(endpoint, payload, controller.signal);
+    await request(endpoint, payload, controller.signal);
     if (dialog.open) dialog.close();
-    if (endpoint === 'delay') delays.set(payload.node, response.delay + ' ms');
-    else if (updating) {
+    if (updating) {
       restarting = true;
       toast(success);
       setTimeout(() => { try { window.location.reload(); } catch {} }, 1500);
     } else {
       rules = null;
-      if (['subscription','refresh'].includes(endpoint)) delays.clear();
+      if (['subscription','refresh'].includes(endpoint)) {
+        delays.clear();
+        autoTestedKey = '';
+      }
       toast(success);
     }
   } catch (e) {
     const message = controller.signal.aborted ? '操作超时，请先检查是否已生效。' : e.message;
-    if (endpoint === 'delay') delays.set(payload.node, '失败');
     if (dialog.open) formError(message + (payload.sealed ? '请重新填写链接。' : ''));
     else toast(message);
   } finally {
@@ -630,7 +842,6 @@ async function mutate(endpoint, payload, success) {
     el('quick-refresh').removeAttribute('aria-busy');
     pending = false;
     if (!restarting) {
-      if (section === 'nodes' && endpoint === 'delay') renderGroups();
       controls();
       poll();
     }
@@ -647,9 +858,18 @@ function renderPage(before) {
   el('version').textContent = state.version || '–';
   el('proxy-policy').value = state.selector || 'Proxy';
   el('migration').hidden = !state.needsMigration;
-  if (before && changed('active','updated')) delays.clear();
+  if (before && changed('active','updated')) {
+    stopDelayTests();
+    delays.clear();
+    autoTestedKey = '';
+  }
   if (section === 'home') home(changed);
-  if (section === 'nodes' && changed('nodes','selected','active','profiles','mode','updated')) renderGroups();
+  if (section === 'nodes') {
+    const nodesChanged = !before || nodesSignature(state.nodes) !== nodesSignature(before.nodes);
+    if (nodesChanged || changed('selected','active','profiles','mode','updated')) renderGroups();
+    else if (changed('nodes')) syncDelayButtons();
+    maybeAutoTestNodes();
+  }
   if (section === 'profiles' && changed('active','profiles','updated','usage','selected')) renderSlots();
   if (section === 'rules' && changed('overrides')) {
     renderCustom();
@@ -704,6 +924,8 @@ async function poll() {
     notice(reader.signal.aborted ? '读取超时，请稍后重试。' : error.message);
     if (!gotState) {
       status(false);
+      stopDelayTests();
+      autoTestedKey = '';
       samples = [];
       previous = null;
       drawTraffic();
@@ -725,11 +947,15 @@ async function poll() {
 function navigate(page) {
   if (section === page) return;
   stopReading();
+  if (section === 'nodes') stopDelayTests();
   el(section).hidden = true;
   section = page;
   el(section).hidden = false;
   const navPage = page === 'rules' ? 'tools' : page;
-  if (page === 'nodes') el('node-filter').value = '';
+  if (page === 'nodes') {
+    el('node-filter').value = '';
+    autoTestedKey = '';
+  }
   const current = nav.querySelector('[data-page="' + navPage + '"]');
   nav.querySelector('[aria-current]').removeAttribute('aria-current');
   current.setAttribute('aria-current', 'page');
@@ -905,9 +1131,18 @@ async function checkForUpdate() {
 }
 el('check-update').onclick = checkForUpdate;
 el('migrate').onclick = () => openForm('启用全部节点？','启用',
-  '将取消地区筛选，保留当前节点和分流规则。重载期间连接可能短暂中断，不会自动测速或切换。','',
+  '将取消地区筛选，保留当前节点和分流规则。重载期间连接可能短暂中断，不会自动切换节点。','',
   () => mutate('migrate', {}, '已启用全部节点'));
 el('node-filter').oninput = () => { if (state) renderGroups(); };
+el('test-all').onclick = () => {
+  if (batchState) {
+    autoTestedKey = currentDelayKey();
+    stopDelayTests();
+    return;
+  }
+  autoTestedKey = currentDelayKey();
+  runBatchDelayTest(visibleNodes().map(n => n.name));
+};
 el('add-profile').onclick = () => changeProfile('add');
 el('create').onclick = () => changeRule(state.overrides.length);
 el('cancel').onclick = () => dialog.close();
@@ -941,8 +1176,13 @@ function reload() {
 el('retry').onclick = reload;
 el('error').querySelector('button').onclick = reload;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopReading();
-  else {
+  if (document.hidden) {
+    stopReading();
+    if (batchState || testingNodes.size) {
+      stopDelayTests();
+      autoTestedKey = '';
+    }
+  } else {
     reload();
     if (host) syncMobileTheme();
   }
