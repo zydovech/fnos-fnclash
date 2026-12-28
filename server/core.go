@@ -20,7 +20,8 @@ import (
 const (
 	coreProviderPath = "/providers/proxies/subscription"
 	coreReloadPath   = "/configs?force=true"
-	delayTestURL     = "https://www.gstatic.com/generate_204"
+	delayTestURL     = "http://www.gstatic.com/generate_204"
+	delayTimeoutMS   = 3000
 	coreLimit        = 8 << 20
 )
 
@@ -571,14 +572,61 @@ func (c *core) delayContext(ctx context.Context, selector, node string) (int, er
 	if _, ok := findCoreGroup(groups, node); !ok {
 		return 0, errCoreSelection
 	}
-	path := coreProviderPath + "/" + escapedCoreName(node) + "/healthcheck?url=" + url.QueryEscape(delayTestURL) + "&timeout=5000"
-	reqCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	path := fmt.Sprintf("%s/%s/healthcheck?url=%s&timeout=%d", coreProviderPath, escapedCoreName(node), url.QueryEscape(delayTestURL), delayTimeoutMS)
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(delayTimeoutMS)*time.Millisecond+2*time.Second)
 	defer cancel()
 	var result struct{ Delay int }
-	if err := c.requestWith(reqCtx, c.delayClient, http.MethodGet, path, nil, &result); err != nil || result.Delay <= 0 || result.Delay > 5000 {
+	if err := c.requestWith(reqCtx, c.delayClient, http.MethodGet, path, nil, &result); err != nil || result.Delay <= 0 || result.Delay > delayTimeoutMS {
 		return 0, errors.New("节点测速未成功，请稍后重试。")
 	}
 	return result.Delay, nil
+}
+
+func (c *core) groupDelayContext(ctx context.Context, selector string) (map[string]int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if selector == "" {
+		return nil, errCoreResponse
+	}
+	client := c.delayClient
+	if client == nil {
+		client = c.client
+	}
+	path := fmt.Sprintf("/group/%s/delay?url=%s&timeout=%d", escapedCoreName(selector), url.QueryEscape(delayTestURL), delayTimeoutMS)
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(delayTimeoutMS)*time.Millisecond+3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://localhost"+path, nil)
+	if err != nil {
+		return nil, errCoreResponse
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errCoreUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusGatewayTimeout {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return map[string]int{}, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, errors.New("批量测速未成功，请稍后重试。")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, coreLimit+1))
+	if err != nil || len(data) > coreLimit {
+		return nil, errCoreResponse
+	}
+	var raw map[string]int
+	if json.Unmarshal(data, &raw) != nil {
+		return nil, errCoreResponse
+	}
+	clean := make(map[string]int, len(raw))
+	for name, ms := range raw {
+		if !isReservedPolicy(name) && ms > 0 && ms <= delayTimeoutMS && ms < 65535 {
+			clean[name] = ms
+		}
+	}
+	return clean, nil
 }
 
 func (c *core) refresh() error {

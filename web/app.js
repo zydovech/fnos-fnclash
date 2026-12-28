@@ -96,7 +96,6 @@ function notice(message) {
 }
 
 
-const DELAY_CONCURRENCY = 4;
 let outbound = 'all';
 const delays = new Map();
 const testingNodes = new Set();
@@ -386,7 +385,7 @@ function updateTestAllButton() {
   const btn = el('test-all');
   if (batchState) {
     btn.setAttribute('aria-busy', 'true');
-    const label = '测速中 ' + batchState.done + '/' + batchState.total;
+    const label = '测速中…';
     const text = btn.querySelector('span');
     if (btn.querySelector('use[href="#sync"]') && text) {
       text.textContent = label;
@@ -394,7 +393,7 @@ function updateTestAllButton() {
       btn.replaceChildren(icon('sync'), element('span', '', label));
     }
     btn.title = '停止测速';
-    btn.setAttribute('aria-label', '停止测速，' + label);
+    btn.setAttribute('aria-label', '停止测速');
   } else {
     btn.removeAttribute('aria-busy');
     if (!btn.querySelector('use[href="#speed"]')) {
@@ -432,7 +431,7 @@ async function probeNodeDelay(nodeName, runId) {
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, 8000);
+  }, 6000);
   try {
     const response = await request('delay', { node: nodeName, id: activeId }, controller.signal);
     if (runId !== delayRunId || state?.active !== activeId) return false;
@@ -454,17 +453,7 @@ async function probeNodeDelay(nodeName, runId) {
 
 function testSingleNode(nodeName) {
   if (pending || !online || !state?.active || state.needsMigration || testingNodes.has(nodeName)) return;
-  const runId = delayRunId;
-  const batch = batchState;
-  const countedInBatch = Boolean(batch && batch.runId === runId && batch.targets.has(nodeName) && !batch.started.has(nodeName));
-  if (countedInBatch) batch.started.add(nodeName);
-  const task = probeNodeDelay(nodeName, runId).finally(() => {
-    if (countedInBatch && batchState === batch && batch.runId === runId) {
-      batch.done += 1;
-      updateTestAllButton();
-    }
-  });
-  if (countedInBatch) batch.extras.push(task);
+  probeNodeDelay(nodeName, delayRunId);
 }
 
 async function runBatchDelayTest(names) {
@@ -473,29 +462,38 @@ async function runBatchDelayTest(names) {
   if (!list.length) return;
   stopDelayTests();
   const runId = delayRunId;
-  const batch = { runId, total: list.length, done: 0, targets: new Set(list), started: new Set(), extras: [] };
-  batchState = batch;
+  const activeId = state.active;
+  const targets = new Set(list);
+  batchState = { runId, targets };
+  for (const name of targets) testingNodes.add(name);
+  syncDelayButtons();
   updateTestAllButton();
-  let cursor = 0;
-  const workers = Array.from({ length: Math.min(DELAY_CONCURRENCY, list.length) }, async () => {
-    while (cursor < list.length && runId === delayRunId && section === 'nodes') {
-      const name = list[cursor++];
-      if (batch.started.has(name)) continue;
-      batch.started.add(name);
-      await probeNodeDelay(name, runId);
-      if (batchState === batch && runId === delayRunId) {
-        batch.done += 1;
-        updateTestAllButton();
-      }
+  const controller = new AbortController();
+  delayControllers.add(controller);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 7000);
+  try {
+    const response = await request('delay', { id: activeId, all: true }, controller.signal);
+    if (runId !== delayRunId || state?.active !== activeId) return;
+    const map = response?.delays && typeof response.delays === 'object' ? response.delays : {};
+    for (const node of state.nodes) {
+      const ms = Number(map[node.name]);
+      if (Number.isFinite(ms) && ms > 0) delays.set(node.name, Math.round(ms));
+      else if (targets.has(node.name)) delays.set(node.name, -1);
     }
-  });
-  await Promise.all(workers);
-  while (batch.extras.length && batchState === batch && runId === delayRunId) {
-    const pendingExtras = batch.extras.splice(0);
-    await Promise.all(pendingExtras);
-  }
-  if (batchState === batch && runId === delayRunId) {
-    batchState = null;
+  } catch (e) {
+    if (runId !== delayRunId || state?.active !== activeId) return;
+    if (controller.signal.aborted && !timedOut) return;
+    toast(timedOut ? '批量测速超时，请稍后重试。' : e.message);
+  } finally {
+    clearTimeout(timeout);
+    delayControllers.delete(controller);
+    for (const name of targets) testingNodes.delete(name);
+    if (batchState?.runId === runId) batchState = null;
+    syncDelayButtons();
     updateTestAllButton();
   }
 }
@@ -1229,7 +1227,7 @@ el('test-all').onclick = () => {
     return;
   }
   autoTestedKey = currentDelayKey();
-  runBatchDelayTest(visibleNodes().map(n => n.name));
+  runBatchDelayTest(state.nodes.map(n => n.name));
 };
 el('add-profile').onclick = () => changeProfile('add');
 el('create').onclick = () => changeRule(state.overrides.length);

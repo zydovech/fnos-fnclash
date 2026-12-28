@@ -287,8 +287,8 @@ func TestDelayDoesNotBlockSelect(t *testing.T) {
 	app := testPanel(t)
 	var mu sync.Mutex
 	selected := "SG"
-	probeStarted := make(chan struct{})
-	releaseProbe := make(chan struct{})
+	probeStarted := make(chan struct{}, 1)
+	releaseProbe := make(chan struct{}, 1)
 	app.core = testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == "GET" && r.URL.Path == "/proxies":
@@ -309,11 +309,15 @@ func TestDelayDoesNotBlockSelect(t *testing.T) {
 			selected = body.Name
 			mu.Unlock()
 			w.WriteHeader(204)
-		case r.Method == "GET" && strings.HasSuffix(r.URL.Path, "/healthcheck"):
-			close(probeStarted)
+		case r.Method == "GET" && (strings.HasSuffix(r.URL.Path, "/healthcheck") || r.URL.Path == "/group/Proxy/delay"):
+			probeStarted <- struct{}{}
 			select {
 			case <-releaseProbe:
-				io.WriteString(w, `{"delay":95}`)
+				if r.URL.Path == "/group/Proxy/delay" {
+					io.WriteString(w, `{"SG":95,"JP":140}`)
+				} else {
+					io.WriteString(w, `{"delay":95}`)
+				}
 			case <-r.Context().Done():
 			}
 		default:
@@ -334,30 +338,39 @@ func TestDelayDoesNotBlockSelect(t *testing.T) {
 		app.ServeHTTP(res, rq)
 		return res
 	}
-	delayDone := make(chan int, 1)
-	go func() {
-		delayDone <- post("delay", `{"id":"p0","node":"SG"}`).Code
-	}()
-	select {
-	case <-probeStarted:
-	case <-time.After(time.Second):
-		t.Fatal("Delay request did not start probing")
-	}
-	selectDone := make(chan int, 1)
-	go func() {
-		selectDone <- post("select", `{"id":"p0","node":"JP"}`).Code
-	}()
-	select {
-	case code := <-selectDone:
-		if code != 200 {
-			t.Fatalf("Select failed during delay probe: HTTP %d", code)
+	for _, tc := range []struct {
+		body, target string
+		wantContains string
+	}{
+		{`{"id":"p0","node":"SG"}`, "JP", `"delay":95`},
+		{`{"id":"p0","all":true}`, "SG", `"JP":140`},
+	} {
+		delayDone := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			delayDone <- post("delay", tc.body)
+		}()
+		select {
+		case <-probeStarted:
+		case <-time.After(time.Second):
+			t.Fatal("Delay request did not start probing")
 		}
-	case <-time.After(time.Second):
-		close(releaseProbe)
-		t.Fatal("Select was blocked by in-flight delay probe")
-	}
-	close(releaseProbe)
-	if code := <-delayDone; code != 200 {
-		t.Fatalf("Delay request failed: HTTP %d", code)
+		selectDone := make(chan int, 1)
+		go func() {
+			selectDone <- post("select", `{"id":"p0","node":"`+tc.target+`"}`).Code
+		}()
+		select {
+		case code := <-selectDone:
+			if code != 200 {
+				t.Fatalf("Select failed during delay probe: HTTP %d", code)
+			}
+		case <-time.After(time.Second):
+			releaseProbe <- struct{}{}
+			t.Fatal("Select was blocked by in-flight delay probe")
+		}
+		releaseProbe <- struct{}{}
+		res := <-delayDone
+		if res.Code != 200 || !strings.Contains(res.Body.String(), tc.wantContains) {
+			t.Fatalf("Delay request %s failed: HTTP %d %s", tc.body, res.Code, res.Body.String())
+		}
 	}
 }

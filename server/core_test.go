@@ -240,7 +240,7 @@ func TestCoreManualDelay(t *testing.T) {
 						return
 					}
 					got, err := url.PathUnescape(segments[4])
-					if err != nil || got != name || name == "DIRECT" || r.URL.RawQuery != "url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000" {
+					if err != nil || got != name || name == "DIRECT" || r.URL.RawQuery != "url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=3000" {
 						t.Errorf("Unexpected request %s", r.RequestURI)
 					}
 					io.WriteString(w, `{"delay":123}`)
@@ -260,10 +260,69 @@ func TestCoreManualDelay(t *testing.T) {
 	}
 }
 
+func TestCoreGroupBatchDelay(t *testing.T) {
+	var mode string
+	started := make(chan struct{}, 1)
+	canceled := make(chan struct{}, 1)
+	client := testCoreSocket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/group/节点选择/delay" || r.URL.RawQuery != "url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=3000" {
+			t.Errorf("Unexpected batch delay request %s %s", r.Method, r.RequestURI)
+			w.WriteHeader(404)
+			return
+		}
+		switch mode {
+		case "ok":
+			io.WriteString(w, `{"SG":85,"US1":260,"DIRECT":1,"DEAD":0,"MAX":65535,"OVER":3500}`)
+		case "timeout":
+			w.WriteHeader(http.StatusGatewayTimeout)
+			io.WriteString(w, `{"message":"get delay: all proxies timeout"}`)
+		case "cancel":
+			started <- struct{}{}
+			<-r.Context().Done()
+			canceled <- struct{}{}
+		}
+	})
+	mode = "ok"
+	got, err := client.groupDelayContext(context.Background(), "节点选择")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"SG": 85, "US1": 260}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Got batch delays %v, want %v", got, want)
+	}
+	mode = "timeout"
+	got, err = client.groupDelayContext(context.Background(), "节点选择")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("Expected empty map on Mihomo 504 all-timeout, got %v err=%v", got, err)
+	}
+	mode = "cancel"
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.groupDelayContext(ctx, "节点选择")
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("Group delay did not start")
+	}
+	cancel()
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("Group delay did not propagate cancellation")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("Expected cancellation error")
+	}
+}
+
 func TestCoreCachedDelayAndCancellation(t *testing.T) {
 	providerWithHistory := `{"proxies":[
-		{"name":"SG","type":"Shadowsocks","history":[{"time":"2026-01-01T00:00:01Z","delay":180}],"extra":{"https://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:05Z","delay":92}]}}},
-		{"name":"US1","type":"Trojan","history":[{"time":"2026-01-01T00:00:05Z","delay":240}],"extra":{"https://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:09Z","delay":0}]}}},
+		{"name":"SG","type":"Shadowsocks","history":[{"time":"2026-01-01T00:00:01Z","delay":180}],"extra":{"http://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:05Z","delay":92}]}}},
+		{"name":"US1","type":"Trojan","history":[{"time":"2026-01-01T00:00:05Z","delay":240}],"extra":{"http://www.gstatic.com/generate_204":{"history":[{"time":"2026-01-01T00:00:09Z","delay":0}]}}},
 		{"name":"US2","type":"Trojan","history":[{"time":"2026-01-01T00:00:01Z","delay":65535}]},
 		{"name":"JP","type":"Vmess","history":[{"time":"invalid","delay":310}]}
 	],"updatedAt":"2026-01-01T01:02:03Z","subscriptionInfo":{"Upload":0,"Download":0,"Total":0,"Expire":0}}`

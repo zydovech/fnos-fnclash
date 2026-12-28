@@ -139,8 +139,12 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if path == "/api/delay" {
-		var input struct{ ID, Node string }
-		if !parse(&input) || input.Node == "" {
+		var input struct {
+			ID   string
+			Node string
+			All  bool
+		}
+		if !parse(&input) || (input.All && input.Node != "") || (!input.All && input.Node == "") {
 			fail(400, "请选择节点。")
 			return
 		}
@@ -149,6 +153,15 @@ func (a *panel) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 		a.mu.RUnlock()
 		if err != nil || cfg.legacy || input.ID != cfg.Control.Active {
 			fail(409, "请刷新配置。")
+			return
+		}
+		if input.All {
+			results, err := a.core.groupDelayContext(r.Context(), cfg.selector)
+			if err != nil {
+				fail(502, "批量测速失败。")
+				return
+			}
+			respond(200, map[string]any{"delays": results})
 			return
 		}
 		ms, err := a.core.delayContext(r.Context(), cfg.selector, input.Node)

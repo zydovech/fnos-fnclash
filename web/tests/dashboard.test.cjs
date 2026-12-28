@@ -63,15 +63,16 @@ test('the dashboard preserves full node names, shows cached delays, auto-tests u
     if (request.method === 'POST') {
       const data = JSON.parse(request.body);
       if (url.endsWith('/delay')) {
-        delayCalls.push(data.node);
+        const key = data.all ? 'all' : data.node;
+        delayCalls.push(key);
         return await new Promise((resolve, reject) => {
           const onAbort = () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
           if (request.signal?.aborted) return onAbort();
           request.signal?.addEventListener('abort', onAbort, { once: true });
-          pendingDelayResolvers.set(data.node, result => {
+          pendingDelayResolvers.set(key, result => {
             request.signal?.removeEventListener('abort', onAbort);
             if (result instanceof Error) return resolve({ ok: false, status: 502, json: async () => ({ error: result.message }) });
-            resolve({ ok: true, status: 200, json: async () => ({ delay: result }) });
+            resolve({ ok: true, status: 200, json: async () => (data.all ? { delays: result } : { delay: result }) });
           });
         });
       }
@@ -92,16 +93,16 @@ test('the dashboard preserves full node names, shows cached delays, auto-tests u
   // Never runs delay tests while staying on dashboard home.
   assert.deepEqual(delayCalls, []);
 
-  // Entering the proxy page shows cached delay immediately and auto-tests only untested nodes.
+  // Entering the proxy page shows cached delay immediately and triggers one native batch delay call for untested nodes.
   query('#pick').click();
   await flush();
-  assert.deepEqual(delayCalls, [second, third, fourth]);
+  assert.deepEqual(delayCalls, ['all']);
   const delayBtn = name => queryAll('#groups button.delay').find(b => b.dataset.node === name);
   assert.equal(delayBtn(first).textContent, '85 ms');
   assert.equal(delayBtn(first).dataset.delay, 'fast');
   assert.equal(delayBtn(second).getAttribute('aria-busy'), 'true');
   assert.equal(query('#test-all').getAttribute('aria-busy'), 'true');
-  assert.match(query('#test-all').textContent, /测速中 0\/3/);
+  assert.match(query('#test-all').textContent, /测速中…/);
 
   // Other buttons (node selection, filter, cached node delay re-test) are NOT locked while probing.
   assert.equal(query('#test-all').disabled, false);
@@ -117,12 +118,10 @@ test('the dashboard preserves full node names, shows cached delays, auto-tests u
   await flush();
   assert.deepEqual(changes, [[path + 'api/select', { id: 'one', node: second }]]);
 
-  // Clear filter and resolve auto-test probes with mid, slow, and fail outcomes.
+  // Clear filter and resolve native batch delay with mid, slow, and missing (failed) outcomes.
   field.value = '';
   field.dispatchEvent(new w.Event('input'));
-  pendingDelayResolvers.get(second)(260);
-  pendingDelayResolvers.get(third)(620);
-  pendingDelayResolvers.get(fourth)(new Error('timeout'));
+  pendingDelayResolvers.get('all')({ [first]: 85, [second]: 260, [third]: 620 });
   pendingDelayResolvers.clear();
   await flush();
   assert.equal(delayBtn(second).textContent, '260 ms');
@@ -134,11 +133,11 @@ test('the dashboard preserves full node names, shows cached delays, auto-tests u
   assert.equal(query('#test-all').hasAttribute('aria-busy'), false);
   assert.match(query('#test-all').textContent, /全部测速/);
 
-  // Clicking "全部测速" re-tests all displayed nodes (including cached ones) and clicking again cancels.
+  // Clicking "全部测速" triggers one native group batch test and clicking again cancels.
   delayCalls.length = 0;
   query('#test-all').click();
   await flush();
-  assert.deepEqual(delayCalls, [first, second, third, fourth]);
+  assert.deepEqual(delayCalls, ['all']);
   assert.equal(query('#test-all').getAttribute('aria-busy'), 'true');
   query('#test-all').click();
   await flush();

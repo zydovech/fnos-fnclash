@@ -55,6 +55,7 @@ async function open(t, bridge) {
       if (name === 'api/delay' && request.method() === 'POST' && request.headers()['x-lan31-csrf'] === 'window-token') {
         const body = request.postDataJSON();
         submissions.push({endpoint:name, ...body});
+        if (body.all) return route.fulfill({json:{delays:{'Sample node':128}}});
         return route.fulfill({json:{delay: body.node === 'Sample node' ? 128 : 340}});
       }
       if (request.method() !== 'GET' || request.headers()['x-lan31-csrf'] !== 'window-token') {
