@@ -200,8 +200,64 @@ func expectedAssetName(version, goos, goarch string) string {
 	return ""
 }
 
+func normalizeNoteHeading(line string) string {
+	s := strings.TrimSpace(line)
+	if !strings.HasPrefix(s, "#") {
+		return ""
+	}
+	s = strings.TrimSpace(strings.TrimLeft(s, "#"))
+	s = strings.TrimRight(s, ":：")
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func isReleaseBoilerplateLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	trimmedRule := strings.Trim(s, "-*_ ")
+	if trimmedRule == "" && len(s) >= 3 {
+		return true
+	}
+	lower := strings.ToLower(strings.ReplaceAll(s, "*", ""))
+	lower = strings.TrimLeft(lower, "_ ")
+	if strings.HasPrefix(lower, "full changelog:") || strings.HasPrefix(lower, "full changelog：") {
+		return true
+	}
+	return false
+}
+
 func trimNotes(body string) string {
-	s := strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	raw := strings.ReplaceAll(body, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+	lines := strings.Split(raw, "\n")
+	kept := make([]string, 0, len(lines))
+	prevBlank := true
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if heading := normalizeNoteHeading(trimmed); heading != "" {
+			switch heading {
+			case "下载", "download", "downloads", "assets", "校验", "checksum", "checksums", "new contributors":
+				goto done
+			case "更新内容", "更新日志", "what's changed", "whats changed", "changelog":
+				continue
+			}
+		}
+		if isReleaseBoilerplateLine(trimmed) {
+			continue
+		}
+		if trimmed == "" {
+			if !prevBlank {
+				kept = append(kept, "")
+				prevBlank = true
+			}
+			continue
+		}
+		kept = append(kept, strings.TrimRight(line, " \t"))
+		prevBlank = false
+	}
+done:
+	s := strings.TrimSpace(strings.Join(kept, "\n"))
 	if utf8.RuneCountInString(s) <= maxNotesRunes {
 		return s
 	}

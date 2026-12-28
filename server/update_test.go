@@ -88,6 +88,25 @@ func TestSemverComparison(t *testing.T) {
 	}
 }
 
+func TestTrimNotes(t *testing.T) {
+	if got := trimNotes("**Full Changelog**: https://github.com/zydovech/fnos-fnclash/compare/v1.3.2...v1.3.3"); got != "" {
+		t.Fatalf("Expected empty notes for Full Changelog boilerplate, got %q", got)
+	}
+	rich := "FnClash 1.3.3 支持更多订阅格式。\n\n### 更新内容\n\n- **公网 IP 与备注**：自动忽略 `#` 备注。\n- **链接开关**：支持查看已填链接。\n\n### 下载\n\n- FnClash-1.3.3-x86_64.fpk\n"
+	got := trimNotes(rich)
+	if !strings.Contains(got, "公网 IP 与备注") || !strings.Contains(got, "链接开关") {
+		t.Fatalf("Expected core notes preserved, got %q", got)
+	}
+	if strings.Contains(got, "### 更新内容") || strings.Contains(got, "### 下载") || strings.Contains(got, ".fpk") {
+		t.Fatalf("Expected heading/download boilerplate stripped, got %q", got)
+	}
+	ghAuto := "## What's Changed\n* fix: issue by @alice in https://github.com/o/r/pull/2\n\n## New Contributors\n* @alice made their first contribution\n\n**Full Changelog**: https://github.com/o/r/compare/v1...v2"
+	gotAuto := trimNotes(ghAuto)
+	if gotAuto != "* fix: issue by @alice in https://github.com/o/r/pull/2" {
+		t.Fatalf("Unexpected auto notes result: %q", gotAuto)
+	}
+}
+
 func TestUpdaterCheckAndApply(t *testing.T) {
 	binData := fakeELF("version-1.3.1")
 	fpkData := buildTestFPK(t, "1.3.1", "lan31", "x86", binData, false)

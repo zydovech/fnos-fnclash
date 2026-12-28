@@ -689,6 +689,8 @@ function openForm(title, label, hint, kind, commit, offlineAllowed = false) {
   el('explain').textContent = hint;
   el('subscription-form').hidden = kind !== 'subscription';
   el('rule-form').hidden = kind !== 'rule';
+  el('update-form').hidden = kind !== 'update';
+  el('cancel').hidden = false;
   el('form-error').hidden = true;
   commitForm = commit;
   allowOfflineForm = offlineAllowed;
@@ -1107,6 +1109,70 @@ el('copy-ip').onclick = async () => {
     else toast('已选中内网 IP，请手动复制。');
   }
 };
+function appendInlineMarkdown(parent, rawText) {
+  const text = rawText
+    .replace(/\s+by\s+@[\w-]+\s+in\s+https?:\/\/\S+\/pull\/(\d+)\s*$/i, ' (#$1)')
+    .replace(/\s+in\s+https?:\/\/\S+\/pull\/(\d+)\s*$/i, ' (#$1)');
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+    if (match[1] != null) parent.append(element('code', '', match[1]));
+    else if (match[2] != null) parent.append(element('strong', '', match[2]));
+    else parent.append(document.createTextNode(match[3]));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function renderReleaseNotes(container, raw) {
+  container.replaceChildren();
+  const stopHeadings = new Set(['下载', 'download', 'downloads', 'assets', '校验', 'checksum', 'checksums', 'new contributors']);
+  const skipHeadings = new Set(['更新内容', '更新日志', "what's changed", 'whats changed', 'changelog']);
+  let list = null;
+  const flushList = () => {
+    if (list) {
+      container.append(list);
+      list = null;
+    }
+  };
+  for (const line of String(raw || '').replace(/\r\n?/g, '\n').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+    if (/^[-*_ ]{3,}$/.test(trimmed) && !/[a-z0-9\u4e00-\u9fff]/i.test(trimmed)) continue;
+    if (/^[*_ ]*full changelog[*_ ]*[:：]/i.test(trimmed)) continue;
+    const headingMatch = trimmed.match(/^#{1,6}\s+(.+?)\s*#*\s*$/);
+    if (headingMatch) {
+      flushList();
+      const heading = headingMatch[1].replace(/[:：]+$/, '').trim();
+      const key = heading.toLowerCase();
+      if (stopHeadings.has(key)) break;
+      if (skipHeadings.has(key)) continue;
+      const h = element('h3');
+      appendInlineMarkdown(h, heading);
+      container.append(h);
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+    if (bulletMatch) {
+      if (!list) list = element('ul');
+      const li = element('li', line.length - line.trimStart().length >= 2 ? 'sub' : '');
+      appendInlineMarkdown(li, bulletMatch[1]);
+      list.append(li);
+      continue;
+    }
+    flushList();
+    const p = element('p');
+    appendInlineMarkdown(p, trimmed);
+    container.append(p);
+  }
+  flushList();
+  container.hidden = container.childElementCount === 0;
+}
+
 async function checkForUpdate() {
   if (pending || checkingUpdate) return;
   checkingUpdate = true;
@@ -1121,20 +1187,27 @@ async function checkForUpdate() {
       toast('当前已是最新版本（v' + String(info.current || '').replace(/^v/i, '') + '）');
       return;
     }
-    el('update-hint').textContent = '发现 v' + info.latest;
-    const summary = info.notes ? info.notes.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 3).join(' ') : '';
-    const detail = `当前版本 v${String(info.current || '').replace(/^v/i, '')}，最新版本 v${info.latest}。` +
-      (summary ? ' ' + summary : '') +
-      (info.canApply
-        ? ' 确认后将校验 SHA-256 与安装包清单并重启面板，旁路由转发不受影响。'
-        : ' 当前环境未启用应用内自更新，请从 GitHub Releases 下载最新安装包并通过飞牛应用中心升级。');
+    const currentVer = 'v' + String(info.current || '').replace(/^v/i, '');
+    const latestVer = 'v' + String(info.latest || '').replace(/^v/i, '');
+    el('update-hint').textContent = '发现 ' + latestVer;
+    const detail = info.canApply
+      ? '确认后将校验安装包并重启面板，旁路由转发不受影响。'
+      : '当前环境未启用应用内自更新，请从 GitHub Releases 下载最新安装包并通过飞牛应用中心升级。';
+    const populateUpdate = () => {
+      el('update-current').textContent = currentVer;
+      el('update-latest').textContent = latestVer;
+      renderReleaseNotes(el('update-notes'), info.notes || '');
+      el('cancel').hidden = !info.canApply;
+    };
     if (!info.canApply) {
-      openForm('发现新版本 v' + info.latest, '知道了', detail, '', () => dialog.close(), true);
+      openForm('发现新版本 ' + latestVer, '知道了', detail, 'update', () => dialog.close(), true);
+      populateUpdate();
       return;
     }
-    openForm('更新到 v' + info.latest + '？', '立即更新', detail, '', () => {
-      mutate('update', { version: info.latest }, '已更新到 v' + info.latest + '，正在重启应用…');
+    openForm('更新到 ' + latestVer + '？', '立即更新', detail, 'update', () => {
+      mutate('update', { version: info.latest }, '已更新到 ' + latestVer + '，正在重启应用…');
     }, true);
+    populateUpdate();
   } catch (e) {
     el('update-hint').textContent = '';
     toast(controller.signal.aborted ? '检查更新超时，请稍后重试。' : e.message);

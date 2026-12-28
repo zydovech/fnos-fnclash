@@ -314,6 +314,20 @@ dialog input,dialog select {display:block;padding:0 11px;border-radius:10px;back
 .sub-name .http-source,dialog .hint.http-source {color:#995100}
 :root[data-dark] .http-source {color:#ffc47c}
 dialog .hint {line-height:1.65;color:var(--sub);margin:9px 0}
+#update-form {margin:14px 0 4px;display:flex;flex-direction:column;gap:12px}
+.update-versions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.update-versions svg {width:14px;height:14px;color:var(--sub)}
+.version-pill {display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:500;color:var(--text);background:var(--muted)}
+.version-pill.latest {color:var(--accent);background:var(--tint);font-weight:600}
+.update-notes {background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px 14px;max-height:220px;overflow-y:auto;font-size:13px;line-height:1.65;color:var(--text);display:flex;flex-direction:column;gap:8px;scrollbar-width:thin}
+.update-notes p {margin:0;overflow-wrap:anywhere}
+.update-notes h3 {font-size:12px;font-weight:600;color:var(--sub);margin:2px 0 -2px}
+.update-notes ul {margin:0;padding-left:17px;display:flex;flex-direction:column;gap:5px}
+.update-notes li {overflow-wrap:anywhere}
+.update-notes li.sub {margin-left:14px;list-style-type:circle}
+.update-notes li::marker {color:var(--sub)}
+.update-notes strong {color:var(--ink);font-weight:600}
+.update-notes code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;padding:1px 5px;border-radius:5px;background:var(--muted);color:var(--ink)}
 #form-error {margin-top:9px;color:var(--red);font-size:13px}
 dialog .actions {margin-top:21px}
 dialog .actions button {min-width:74px}
@@ -513,6 +527,7 @@ dialog .actions button {min-width:74px}
 [data-mobile] .search input::placeholder {font-size:14px}
 [data-mobile] .search-row,[data-mobile] #flows>.line {position:sticky;top:0;z-index:2;background:var(--bg);padding:7px 0;margin:-7px 0}
 [data-mobile] dialog {max-height:calc(var(--visible,100dvh) - 12px);overscroll-behavior:contain;bottom:var(--keyboard,0px)}
+[data-mobile] .update-notes {max-height:min(36dvh,210px)}
 [data-mobile] dialog .actions button {font-size:16px;flex:1}
 [data-mobile] dialog label {font-size:14px}
 [data-mobile] #caption {outline:none}

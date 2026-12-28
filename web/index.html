@@ -267,6 +267,14 @@
       <label>域名<input type="text" id="domain" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="example.org" maxlength="253"></label>
       <label>策略<select id="action"><option value="DIRECT">直连</option><option id="proxy-policy" value="Proxy">海外代理</option></select></label>
     </div>
+    <div id="update-form" hidden>
+      <div class="update-versions">
+        <span class="version-pill" id="update-current"></span>
+        <svg aria-hidden="true"><use href="#next"/></svg>
+        <span class="version-pill latest" id="update-latest"></span>
+      </div>
+      <div class="update-notes" id="update-notes" hidden></div>
+    </div>
     <p class="hint" id="explain"></p>
     <p id="form-error" role="alert" hidden></p>
     <div class="actions">

@@ -241,3 +241,71 @@ test('subscription dialog toggles URL visibility, strips fragments before sealin
   assert.deepEqual(errors, []);
 });
 
+test('update dialog renders formatted release notes safely and hides boilerplate-only notes', async t => {
+  const w = launch(t, true);
+  const query = selector => w.document.querySelector(selector);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const flush = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
+  const errors = [];
+  w.addEventListener('error', event => errors.push(event.message));
+  w.matchMedia = () => ({ matches: false, addEventListener() {} });
+  w.scrollTo = () => {};
+  const dialog = query('dialog');
+  dialog.showModal = () => { dialog.open = true; dialog.setAttribute('open', ''); };
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new w.Event('close'));
+  };
+  const state = {
+    mode: 'rule', selected: 'SG A', connections: 0, download: 0, upload: 0, appMemory: 100, memory: 200,
+    active: 'one', updated: '2026-01-01T00:00:00Z', profiles: [{ id: 'one', name: 'Sample' }],
+    nodes: [{ name: 'SG A', type: 'Shadowsocks', delay: 50 }],
+  };
+  const updatePayloads = [
+    {
+      current: '1.3.2', latest: '1.3.3', available: true, canApply: true,
+      notes: '**Full Changelog**: https://github.com/zydovech/fnos-fnclash/compare/v1.3.2...v1.3.3',
+    },
+    {
+      current: '1.3.3', latest: '1.3.4', available: true, canApply: false,
+      notes: '### 更新内容\n- **公网 IP 支持**：兼容 `https://43.x.x.x:8000` 和 `<script>alert(1)</script>`\n- 优化弹窗排版 by @zydovech in https://github.com/zydovech/fnos-fnclash/pull/9\n### 下载\n- FnClash.fpk',
+    },
+  ];
+  w.fetch = async url => {
+    if (url.endsWith('/update')) return { ok: true, status: 200, json: async () => updatePayloads.shift() };
+    const response = url.endsWith('/state') ? structuredClone(state) : [];
+    return { ok: true, status: 200, json: async () => response };
+  };
+  w.eval(read('launch.js'));
+  w.eval(read('app.js'));
+  await flush();
+
+  query('nav [data-page="tools"]').click();
+  await flush();
+  query('#check-update').click();
+  await flush();
+  assert.equal(query('#update-form').hidden, false);
+  assert.equal(query('#update-current').textContent, 'v1.3.2');
+  assert.equal(query('#update-latest').textContent, 'v1.3.3');
+  assert.equal(query('#update-notes').hidden, true, 'Boilerplate-only Full Changelog must be hidden');
+  assert.equal(query('#cancel').hidden, false);
+  assert(!query('#explain').textContent.includes('Full Changelog'));
+  dialog.close();
+
+  query('#check-update').click();
+  await flush();
+  assert.equal(query('#update-current').textContent, 'v1.3.3');
+  assert.equal(query('#update-latest').textContent, 'v1.3.4');
+  assert.equal(query('#update-notes').hidden, false);
+  assert.equal(query('#cancel').hidden, true, 'Read-only update dialog hides redundant cancel button');
+  assert.equal(query('#update-notes script'), null, 'Must never inject raw HTML');
+  assert.equal(query('#update-notes strong').textContent, '公网 IP 支持');
+  assert.equal(query('#update-notes code').textContent, 'https://43.x.x.x:8000');
+  assert.match(query('#update-notes').textContent, /优化弹窗排版 \(#9\)/);
+  assert(!query('#update-notes').textContent.includes('FnClash.fpk'));
+  assert.deepEqual(errors, []);
+});
+
+

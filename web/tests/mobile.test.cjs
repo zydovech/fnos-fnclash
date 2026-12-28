@@ -232,6 +232,11 @@ test('updates are checked only on demand and require confirmation before applyin
   const sheet = page.getByRole('dialog');
   await sheet.waitFor();
   assert(await sheet.getByRole('heading', {name:/1\.3\.1/}).isVisible());
+  assert.equal(await sheet.locator('#update-current').textContent(), 'v1.3.0');
+  assert.equal(await sheet.locator('#update-latest').textContent(), 'v1.3.1');
+  assert.equal(await sheet.locator('#update-notes').isVisible(), true);
+  assert.match(await sheet.locator('#update-notes').textContent(), /修复问题/);
+  assert.equal(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth), true);
   await sheet.getByRole('button', {name:'立即更新', exact:true}).tap();
   await sheet.waitFor({state:'hidden'});
   assert.deepEqual(submissions, [{endpoint:'api/update', version:'1.3.1'}]);

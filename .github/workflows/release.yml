@@ -97,10 +97,34 @@ jobs:
               "dist/FnClash-$VERSION-x86_64.fpk" \
               "dist/SHA256SUMS.txt" --clobber
           else
-            gh release create "$TAG" \
-              --title "FnClash $VERSION" \
-              --generate-notes \
-              "dist/FnClash-$VERSION-source.zip" \
-              "dist/FnClash-$VERSION-x86_64.fpk" \
-              "dist/SHA256SUMS.txt"
+            notes_file="$RUNNER_TEMP/release-notes.md"
+            tag_type="$(git cat-file -t "refs/tags/$TAG" 2>/dev/null || echo "")"
+            if [[ "$tag_type" == "tag" ]]; then
+              git for-each-ref --format='%(contents)' "refs/tags/$TAG" > "$notes_file"
+            else
+              : > "$notes_file"
+            fi
+            if [[ ! -s "$notes_file" ]]; then
+              prev_tag="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
+              range="${prev_tag:+$prev_tag..}$TAG"
+              commits="$(git log "$range" --no-merges --pretty=format:'- %s')"
+              if [[ -n "$commits" ]]; then
+                printf '### 更新内容\n\n%s\n' "$commits" > "$notes_file"
+              fi
+            fi
+            if [[ -s "$notes_file" ]]; then
+              gh release create "$TAG" \
+                --title "FnClash $VERSION" \
+                --notes-file "$notes_file" \
+                "dist/FnClash-$VERSION-source.zip" \
+                "dist/FnClash-$VERSION-x86_64.fpk" \
+                "dist/SHA256SUMS.txt"
+            else
+              gh release create "$TAG" \
+                --title "FnClash $VERSION" \
+                --notes "FnClash $VERSION 维护更新。" \
+                "dist/FnClash-$VERSION-source.zip" \
+                "dist/FnClash-$VERSION-x86_64.fpk" \
+                "dist/SHA256SUMS.txt"
+            fi
           fi
