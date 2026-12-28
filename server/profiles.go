@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/net/idna"
 )
 
 type subscription struct{ ID, Action, Name, Sealed string }
@@ -165,22 +166,145 @@ func (cfg *config) migrate(selected string) error {
 	return nil
 }
 
-func validateSource(raw string, allowed func(string) bool) error {
-	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 4096 || (u.Scheme != "http" && u.Scheme != "https") ||
-		u.User != nil || u.Fragment != "" || strings.IndexFunc(raw, unicode.IsSpace) >= 0 ||
-		!domainOK(strings.ToLower(u.Hostname())) {
-		return errors.New("请填写使用公网域名的完整 HTTP 或 HTTPS 订阅链接，不含用户名、密码或片段。")
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+func isPublicIP(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
 	}
-	if strings.Contains(u.Host, ":") {
-		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
-			return errors.New("订阅链接的端口应在 1 到 65535 之间。")
+	ip := addr.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, prefix := range blockedPrefixes {
+		if prefix.Contains(ip) {
+			return false
 		}
 	}
-	if !allowed(u.Hostname()) {
-		return errors.New("订阅域名无法解析到公网地址，请检查域名和飞牛的 DNS 设置。")
+	return true
+}
+
+func hasPortSpec(host string) bool {
+	if strings.HasPrefix(host, "[") {
+		end := strings.LastIndexByte(host, ']')
+		return end >= 0 && strings.Contains(host[end+1:], ":")
 	}
-	return nil
+	return strings.Contains(host, ":")
+}
+
+func isLocalDomain(name string) bool {
+	if name == "localhost" {
+		return true
+	}
+	ext := name[strings.LastIndexByte(name, '.')+1:]
+	switch ext {
+	case "local", "lan", "internal", "localhost", "arpa":
+		return true
+	}
+	return false
+}
+
+func validateSource(raw string, allowed func(string) bool) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("请输入订阅链接。")
+	}
+	if len(raw) > 4096 {
+		return "", errors.New("订阅链接过长，请控制在 4096 字节以内。")
+	}
+	if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", errors.New("订阅链接包含非法控制字符，请检查是否误粘贴了多余内容。")
+	}
+	base, _, _ := strings.Cut(raw, "#")
+	if base == "" {
+		return "", errors.New("请输入订阅链接。")
+	}
+	if strings.IndexFunc(base, unicode.IsSpace) >= 0 {
+		return "", errors.New("订阅链接不能包含空格或换行，请检查是否误粘贴了多余内容。")
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", errors.New("订阅链接格式无法解析，请检查链接是否完整或包含未编码的特殊字符。")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", errors.New("仅支持 http:// 或 https:// 开头的订阅链接。")
+	}
+	if u.Opaque != "" || u.Host == "" {
+		return "", errors.New("订阅链接缺少主机地址，请填写完整的 http:// 或 https:// 链接。")
+	}
+	if u.User != nil {
+		return "", errors.New("订阅链接不支持包含用户名或密码（@），请移除后重试。")
+	}
+	if hasPortSpec(u.Host) {
+		if port, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || port == 0 {
+			return "", errors.New("订阅链接的端口应在 1 到 65535 之间。")
+		}
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", errors.New("订阅链接缺少域名或 IP 地址，请检查链接是否完整。")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if strings.HasPrefix(u.Host, "[") && !ip.Is6() {
+			return "", errors.New("订阅链接中的 IP 地址格式不正确，请使用标准公网 IP。")
+		}
+		if !isPublicIP(ip) {
+			return "", errors.New("订阅链接不能使用内网、回环或保留 IP 地址，请使用公网域名或公网 IP。")
+		}
+		if ip.Is4In6() {
+			unmapped := ip.Unmap().String()
+			if port := u.Port(); port != "" {
+				u.Host = net.JoinHostPort(unmapped, port)
+			} else {
+				u.Host = unmapped
+			}
+		}
+		u.Fragment, u.RawFragment = "", ""
+		return u.String(), nil
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	asciiHost, err := idna.Lookup.ToASCII(trimmed)
+	if err != nil {
+		return "", errors.New("订阅链接中的域名格式不正确，请检查公网域名或公网 IP。")
+	}
+	asciiHost = strings.ToLower(asciiHost)
+	if ip, err := netip.ParseAddr(asciiHost); err == nil {
+		if !isPublicIP(ip) {
+			return "", errors.New("订阅链接不能使用内网、回环或保留 IP 地址，请使用公网域名或公网 IP。")
+		}
+		return "", errors.New("订阅链接中的 IP 地址格式不正确，请使用标准公网 IP。")
+	}
+	if isLocalDomain(asciiHost) {
+		return "", errors.New("订阅链接不能使用局域网或本地域名，请使用公网域名或公网 IP。")
+	}
+	if !domainOK(asciiHost) {
+		return "", errors.New("订阅链接中的域名格式不正确，请检查公网域名或公网 IP。")
+	}
+	if asciiHost != host {
+		if port := u.Port(); port != "" {
+			u.Host = net.JoinHostPort(asciiHost, port)
+		} else {
+			u.Host = asciiHost
+		}
+	}
+	if allowed != nil && !allowed(asciiHost) {
+		return "", errors.New("订阅域名无法解析到公网地址，请检查域名和飞牛的 DNS 设置。")
+	}
+	u.Fragment, u.RawFragment = "", ""
+	return u.String(), nil
 }
 
 func (cfg *config) subscription(s subscription, selected string, allowed func(string) bool) (bool, error) {
@@ -223,7 +347,8 @@ func (cfg *config) subscription(s subscription, selected string, allowed func(st
 			if err != nil {
 				return false, err
 			}
-			if err = validateSource(raw, allowed); err != nil {
+			raw, err = validateSource(raw, allowed)
+			if err != nil {
 				return false, err
 			}
 		}
@@ -253,6 +378,9 @@ func (cfg *config) subscription(s subscription, selected string, allowed func(st
 }
 
 func publicHost(name string) bool {
+	if ip, err := netip.ParseAddr(name); err == nil {
+		return isPublicIP(ip)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
@@ -260,8 +388,7 @@ func publicHost(name string) bool {
 		return false
 	}
 	for _, addr := range addrs {
-		ip := addr.Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip) || netip.MustParsePrefix("198.18.0.0/15").Contains(ip) {
+		if !isPublicIP(addr) {
 			return false
 		}
 	}

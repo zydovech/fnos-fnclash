@@ -153,6 +153,7 @@ function controls() {
   el('retry').disabled = pending;
   el('submit').disabled = pending;
   el('cancel').disabled = pending;
+  el('toggle-url').disabled = pending;
   updateTestAllButton();
 }
 
@@ -670,8 +671,19 @@ function renderRules() {
   el('rule-list').replaceChildren(...(rows.length ? rows : [empty('没有匹配的规则')]));
 }
 
+function setURLVisible(visible) {
+  const field = el('url');
+  const toggle = el('toggle-url');
+  field.type = visible ? 'text' : 'password';
+  toggle.setAttribute('aria-pressed', String(visible));
+  toggle.title = visible ? '隐藏链接' : '显示链接';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.replaceChildren(icon(visible ? 'eye-off' : 'eye'));
+}
+
 function openForm(title, label, hint, kind, commit, offlineAllowed = false) {
   dialog.querySelector('form').reset();
+  setURLVisible(false);
   el('caption').textContent = title;
   el('submit').textContent = label;
   el('explain').textContent = hint;
@@ -728,13 +740,16 @@ function changeProfile(action, profile) {
       if (payload.name.includes('://')) return formError('请将订阅地址填写在链接栏。');
       const link = el('url').value.trim();
       if (link || action === 'add') {
-        if (!/^https?:\/\/[^\s]+$/i.test(link)) return formError('请填写完整的 HTTP 或 HTTPS 订阅链接。');
+        const base = link.split('#')[0];
+        if (!base) return formError('请输入订阅链接。');
+        if (!/^https?:\/\//i.test(base)) return formError('仅支持 http:// 或 https:// 开头的订阅链接。');
+        if (/\s/.test(base)) return formError('订阅链接不能包含空格或换行，请检查是否误粘贴了多余内容。');
+        if (!/^https?:\/\/[^\s]+$/i.test(base)) return formError('请填写完整的 HTTP 或 HTTPS 订阅链接。');
         try {
-          payload.sealed = window.sealURL(link, state.publicKey);
+          payload.sealed = window.sealURL(base, state.publicKey);
         } catch {
           return formError('链接加密失败，请检查长度或刷新页面后重试。');
         }
-        el('url').value = '';
       }
     }
     mutate('subscription', payload, success);
@@ -798,7 +813,6 @@ function stopReading() {
   reading = null;
 }
 
-
 async function mutate(endpoint, payload, success) {
   const updating = endpoint === 'update';
   if (pending || (!updating && (!online || state.needsMigration && endpoint !== 'migrate'))) return;
@@ -818,6 +832,7 @@ async function mutate(endpoint, payload, success) {
   let restarting = false;
   try {
     await request(endpoint, payload, controller.signal);
+    if (payload.sealed) el('url').value = '';
     if (dialog.open) dialog.close();
     if (updating) {
       restarting = true;
@@ -833,7 +848,7 @@ async function mutate(endpoint, payload, success) {
     }
   } catch (e) {
     const message = controller.signal.aborted ? '操作超时，请先检查是否已生效。' : e.message;
-    if (dialog.open) formError(message + (payload.sealed ? '请重新填写链接。' : ''));
+    if (dialog.open) formError(message);
     else toast(message);
   } finally {
     clearTimeout(timeout);
@@ -1146,10 +1161,15 @@ el('test-all').onclick = () => {
 el('add-profile').onclick = () => changeProfile('add');
 el('create').onclick = () => changeRule(state.overrides.length);
 el('cancel').onclick = () => dialog.close();
+el('toggle-url').onclick = () => {
+  setURLVisible(el('url').type === 'password');
+  if (!host) el('url').focus();
+};
 dialog.addEventListener('cancel', e => { if (pending) e.preventDefault(); });
 dialog.addEventListener('close', () => {
   if (host && history.state?.sheet) history.back();
   dialog.querySelector('form').reset();
+  setURLVisible(false);
   commitForm = null;
   allowOfflineForm = false;
 });

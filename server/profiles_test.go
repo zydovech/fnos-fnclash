@@ -141,21 +141,151 @@ func TestHTTPSubscriptionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestFlexibleSubscriptionURLs(t *testing.T) {
+	app := testPanel(t)
+	cfg, err := loadConfig(app.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resolved []string
+	allowed := func(host string) bool {
+		resolved = append(resolved, host)
+		return host == "feeds.example" || strings.HasPrefix(host, "xn--") && strings.HasSuffix(host, ".net")
+	}
+	cases := []struct {
+		name, raw, wantURL, wantHost, wantTransport string
+	}{
+		{
+			name:     "魔戒IP",
+			raw:      "https://43.129.207.58:8000/api/v1/client/subscribe?token=secret-ip#魔戒",
+			wantURL:  "https://43.129.207.58:8000/api/v1/client/subscribe?token=secret-ip",
+			wantHost: "43.129.207.58",
+		},
+		{
+			name:          "魔戒HTTP",
+			raw:           "http://43.129.207.58:8000/sub?token=secret-http#魔戒 备注",
+			wantURL:       "http://43.129.207.58:8000/sub?token=secret-http",
+			wantHost:      "43.129.207.58",
+			wantTransport: "http",
+		},
+		{
+			name:     "IPv6无端口",
+			raw:      "https://[2606:4700:4700::1111]/sub?token=secret-v6#tag",
+			wantURL:  "https://[2606:4700:4700::1111]/sub?token=secret-v6",
+			wantHost: "2606:4700:4700::1111",
+		},
+		{
+			name:     "IPv6带端口",
+			raw:      "https://[2606:4700:4700::1111]:8443/sub?token=secret-v6p#tag",
+			wantURL:  "https://[2606:4700:4700::1111]:8443/sub?token=secret-v6p",
+			wantHost: "2606:4700:4700::1111",
+		},
+		{
+			name:     "魔戒中文域名",
+			raw:      "https://魔戒.net:8443/api/v1/client/subscribe?token=secret-idn#魔戒",
+			wantURL:  "https://xn--xnun88j.net:8443/api/v1/client/subscribe?token=secret-idn",
+			wantHost: "xn--xnun88j.net",
+		},
+		{
+			name:     "规范化域名",
+			raw:      "HTTPS://Feeds.Example./sub?token=secret-norm&k=a%2Bb%3D#备注",
+			wantURL:  "https://feeds.example/sub?token=secret-norm&k=a%2Bb%3D",
+			wantHost: "feeds.example",
+		},
+	}
+	for _, tc := range cases {
+		reload, err := cfg.subscription(subscription{Action: "add", Name: tc.name, Sealed: encryptTestSource(t, tc.raw)}, "", allowed)
+		if err != nil || reload {
+			t.Fatalf("%s: unexpected reload=%t err=%v", tc.name, reload, err)
+		}
+		got := cfg.Control.Profiles[len(cfg.Control.Profiles)-1]
+		if got.URL != tc.wantURL {
+			t.Fatalf("%s: got URL %q, want %q", tc.name, got.URL, tc.wantURL)
+		}
+		if hostName(got.URL) != tc.wantHost {
+			t.Fatalf("%s: got host %q, want %q", tc.name, hostName(got.URL), tc.wantHost)
+		}
+	}
+	if !slices.Equal(resolved, []string{"xn--xnun88j.net", "feeds.example"}) {
+		t.Fatalf("Unexpected DNS resolution list: %v", resolved)
+	}
+	view := map[string]any{}
+	cfg.describe(view)
+	display, err := json.Marshal(view)
+	if err != nil || bytes.Contains(display, []byte("secret-")) {
+		t.Fatal("Profile display leaked subscription secrets")
+	}
+	type summary struct{ Name, Host, Transport string }
+	var response struct{ Profiles []summary }
+	if err = json.Unmarshal(display, &response); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		if !slices.ContainsFunc(response.Profiles, func(p summary) bool {
+			return p.Name == tc.name && p.Host == tc.wantHost && p.Transport == tc.wantTransport
+		}) {
+			t.Fatalf("Missing expected profile summary for %s in %+v", tc.name, response.Profiles)
+		}
+	}
+}
+
 func TestBlockInvalidSource(t *testing.T) {
 	app := testPanel(t)
 	cfg, err := loadConfig(app.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, raw := range []string{
-		"https://127.0.0.1/private", "https://private.test/path", "file:///etc/passwd",
-		"http://private.test/feed", "http://127.0.0.1/feed", "http://[::1]/feed", "http://192.168.1.1/sub",
-		"https://user:secret@feeds.example/files", "http://user:secret@feeds.example/files",
-		"http://feeds.example/feed#fragment", "ftp://feeds.example/feed", "http://feeds.example:65536/sub",
-		"http://feeds.example:0/sub", "http://feeds.example:/sub", "http://feeds.example/bad path",
-	} {
-		if _, e := cfg.subscription(subscription{Action: "add", Sealed: encryptTestSource(t, raw)}, "", func(host string) bool { return host == "feeds.example" }); e == nil {
-			t.Fatal("Unsafe URL accepted")
+	cases := []struct {
+		raw, wantSubstr string
+	}{
+		{"https://127.0.0.1/private", "内网、回环或保留 IP"},
+		{"http://127.0.0.1/feed", "内网、回环或保留 IP"},
+		{"http://[::1]/feed", "内网、回环或保留 IP"},
+		{"http://192.168.1.1/sub", "内网、回环或保留 IP"},
+		{"http://10.0.0.1/sub", "内网、回环或保留 IP"},
+		{"http://172.16.0.1/sub", "内网、回环或保留 IP"},
+		{"http://100.64.0.1/sub", "内网、回环或保留 IP"},
+		{"http://198.18.0.1/sub", "内网、回环或保留 IP"},
+		{"http://0.1.2.3/sub", "内网、回环或保留 IP"},
+		{"http://169.254.169.254/latest", "内网、回环或保留 IP"},
+		{"http://240.0.0.1/sub", "内网、回环或保留 IP"},
+		{"http://[::ffff:127.0.0.1]/sub", "内网、回环或保留 IP"},
+		{"http://[::ffff:192.168.1.1]/sub", "内网、回环或保留 IP"},
+		{"http://[fe80::1]/sub", "内网、回环或保留 IP"},
+		{"http://[fc00::1]/sub", "内网、回环或保留 IP"},
+		{"http://[64:ff9b::127.0.0.1]/sub", "内网、回环或保留 IP"},
+		{"http://[2606:4700:4700::1111%25eth0]/sub", "内网、回环或保留 IP"},
+		{"http://１２７.０.０.１/sub", "内网、回环或保留 IP"},
+		{"http://[43.129.207.58]/sub", "IP 地址格式"},
+		{"http://2130706433/sub", "域名格式"},
+		{"http://0x7f000001/sub", "域名格式"},
+		{"http://127.1/sub", "域名格式"},
+		{"https://localhost/sub", "局域网或本地域名"},
+		{"https://nas.local/sub", "局域网或本地域名"},
+		{"https://router.lan/sub", "局域网或本地域名"},
+		{"https://svc.internal/sub", "局域网或本地域名"},
+		{"https://private.test/path", "无法解析到公网地址"},
+		{"http://private.test/feed", "无法解析到公网地址"},
+		{"file:///etc/passwd", "仅支持 http:// 或 https://"},
+		{"ftp://feeds.example/feed", "仅支持 http:// 或 https://"},
+		{"https:feeds.example/sub", "缺少主机地址"},
+		{"https://user:secret@feeds.example/files", "用户名或密码"},
+		{"http://user:secret@feeds.example/files", "用户名或密码"},
+		{"http://feeds.example:65536/sub", "端口"},
+		{"http://feeds.example:0/sub", "端口"},
+		{"http://feeds.example:/sub", "端口"},
+		{"https://[2606:4700:4700::1111]:0/sub", "端口"},
+		{"https://[2606:4700:4700::1111]:/sub", "端口"},
+		{"http://feeds.example/bad path", "空格"},
+		{"https://feeds.example/sub\n#x", "控制字符"},
+	}
+	for _, tc := range cases {
+		_, e := cfg.subscription(subscription{Action: "add", Sealed: encryptTestSource(t, tc.raw)}, "", func(host string) bool { return host == "feeds.example" })
+		if e == nil {
+			t.Fatalf("Unsafe URL accepted: %q", tc.raw)
+		}
+		if !strings.Contains(e.Error(), tc.wantSubstr) {
+			t.Fatalf("URL %q error %q does not contain %q", tc.raw, e.Error(), tc.wantSubstr)
 		}
 	}
 	if len(cfg.Control.Profiles) != 1 {

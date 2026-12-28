@@ -186,28 +186,40 @@ test('mobile navigation follows the host theme and back closes a sheet before le
   assert(!calls.includes('api/delay'));
 });
 
-test('HTTP subscriptions show a warning and both transports submit only encrypted links', async t => {
+test('HTTP subscriptions show a warning, URL visibility toggles cleanly, and both transports submit only encrypted links', async t => {
   const {page, submissions} = await open(t, 'working');
   await page.locator('nav [data-page=profiles]').tap();
   await page.getByRole('button',{name:'添加配置'}).tap();
   const field = page.getByLabel('订阅链接');
+  const toggle = page.locator('#toggle-url');
   const sheet = page.getByRole('dialog');
-  await field.fill('http://feeds.example:8080/sub?key=private-token');
+  assert.equal(await field.getAttribute('type'), 'password');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await field.fill('http://43.129.207.58:8000/sub?key=private-token#魔戒 备注');
+  await toggle.tap();
+  assert.equal(await field.getAttribute('type'), 'text');
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(await toggle.getAttribute('aria-label'), '隐藏链接');
+  assert.equal(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await toggle.tap();
+  assert.equal(await field.getAttribute('type'), 'password');
   const warning = sheet.getByText(/明文/);
   assert(await warning.isVisible(), 'Warn before submitting an HTTP subscription');
+  await toggle.tap();
   await sheet.getByRole('button',{name:'添加',exact:true}).tap();
   await sheet.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'编辑',exact:true}).tap();
+  assert.equal(await field.getAttribute('type'), 'password', 'Reopening dialog must mask subscription URL again');
   await field.fill('http://feeds.example/s');
   assert(await warning.isVisible());
-  await field.fill('https://feeds.example/sub?key=private-token');
+  await field.fill('https://feeds.example/sub?key=private-token#魔戒');
   assert(!await warning.isVisible());
   await sheet.getByRole('button',{name:'保存',exact:true}).tap();
   await sheet.waitFor({state:'hidden'});
   assert.deepEqual(submissions.map(s => s.action), ['add','edit']);
   for (const payload of submissions) {
     assert(payload.sealed && !payload.url);
-    assert.doesNotMatch(JSON.stringify(payload), /feeds\.example|private-token/);
+    assert.doesNotMatch(JSON.stringify(payload), /43\.129|feeds\.example|private-token|魔戒/);
   }
 });
 

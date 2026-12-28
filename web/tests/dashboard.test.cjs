@@ -166,3 +166,78 @@ test('the dashboard preserves full node names, shows cached delays, auto-tests u
   assert.match(query('#node-type').textContent, /<script>.*x1/);
   assert.deepEqual(errors, []);
 });
+
+test('subscription dialog toggles URL visibility, strips fragments before sealing, and keeps input on validation error', async t => {
+  const w = launch(t, true);
+  const query = selector => w.document.querySelector(selector);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const flush = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
+  const errors = [];
+  w.addEventListener('error', event => errors.push(event.message));
+  w.matchMedia = () => ({ matches: false, addEventListener() {} });
+  w.scrollTo = () => {};
+  const dialog = query('dialog');
+  dialog.showModal = () => { dialog.open = true; dialog.setAttribute('open', ''); };
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    dialog.removeAttribute('open');
+    dialog.dispatchEvent(new w.Event('close'));
+  };
+  const state = {
+    publicKey: 'pub',
+    mode: 'rule', selected: 'SG A', connections: 0, download: 0, upload: 0, appMemory: 100, memory: 200,
+    active: 'one', updated: '2026-01-01T00:00:00Z', profiles: [{ id: 'one', name: 'Sample' }],
+    nodes: [{ name: 'SG A', type: 'Shadowsocks', delay: 50 }],
+  };
+  const sealedInputs = [];
+  w.sealURL = url => { sealedInputs.push(url); return 'sealed:' + url; };
+  let failOnce = true;
+  w.fetch = async (url, request) => {
+    if (request.method === 'POST' && url.endsWith('/subscription')) {
+      if (failOnce) {
+        failOnce = false;
+        return { ok: false, status: 400, json: async () => ({ error: '订阅链接不能使用内网、回环或保留 IP 地址，请使用公网域名或公网 IP。' }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    }
+    const response = url.endsWith('/state') ? structuredClone(state) : [];
+    return { ok: true, status: 200, json: async () => response };
+  };
+  w.eval(read('launch.js'));
+  w.eval(read('app.js'));
+  await flush();
+
+  query('nav [data-page="profiles"]').click();
+  await flush();
+  query('#add-profile').click();
+  assert.equal(dialog.open, true);
+  const urlField = query('#url');
+  const toggle = query('#toggle-url');
+  assert.equal(urlField.type, 'password');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+
+  urlField.value = 'https://43.129.207.58:8000/api/v1/client/subscribe?token=abc#魔戒 备注';
+  toggle.click();
+  assert.equal(urlField.type, 'text');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true');
+  assert.equal(toggle.getAttribute('aria-label'), '隐藏链接');
+
+  const form = dialog.querySelector('form');
+  form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(dialog.open, true, 'Dialog stays open on backend error');
+  assert.equal(query('#form-error').hidden, false);
+  assert.equal(query('#form-error').textContent, '订阅链接不能使用内网、回环或保留 IP 地址，请使用公网域名或公网 IP。');
+  assert.equal(urlField.value, 'https://43.129.207.58:8000/api/v1/client/subscribe?token=abc#魔戒 备注');
+  assert.deepEqual(sealedInputs, ['https://43.129.207.58:8000/api/v1/client/subscribe?token=abc']);
+
+  form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await flush();
+  assert.equal(dialog.open, false, 'Dialog closes on success');
+  assert.equal(urlField.value, '', 'URL input clears after success');
+  assert.equal(urlField.type, 'password', 'URL input masks again after closing');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(errors, []);
+});
+
